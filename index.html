@@ -117,6 +117,8 @@ function hrs(i,o){if(!i||!o)return 0;const[h1,m1]=i.split(":").map(Number),[h2,m
 const sg=(k,fb=null)=>{try{const v=localStorage.getItem(k);return v?JSON.parse(v):fb;}catch{return fb;}};
 const sgr=(k)=>{try{return localStorage.getItem(k);}catch{return null;}};
 const ssr=(k,v)=>{try{localStorage.setItem(k,v);}catch{}};
+// Week keys for a project, skipping malformed ones (e.g. "__undefined") that would crash date formatting
+function wkKeys(pid){return sl(K.wkPfx(pid)).filter(k=>/__\d{4}-\d{2}-\d{2}$/.test(k));}
 const sl=(p)=>{const ks=[];for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(k&&k.startsWith(p))ks.push(k);}return ks;};
 
 let syncUrl=localStorage.getItem("carp-sync-url")||DEFAULT_SYNC_URL;
@@ -350,6 +352,7 @@ function delProj(id){
 function gday(d){if(!wd.days[d])wd.days[d]={timeIn:"",timeOut:"",receipts:[]};return wd.days[d];}
 function persist(){
   clearTimeout(saveT);
+  if(!nav.proj||!/^\d{4}-\d{2}-\d{2}$/.test(nav.ws||""))return; // never save a week without a valid date
   saveT=setTimeout(()=>{
     ss(K.wk(nav.proj.id,nav.ws),wd);
     const el=document.getElementById("save-ind");
@@ -489,7 +492,7 @@ function cwk(n){const nw=shiftWk(nav.ws,n);wd=sg(K.wk(nav.proj.id,nw),{days:{},n
 
 function rList(a){
   selWks=new Set();
-  const keys=sl(K.wkPfx(nav.proj.id));
+  const keys=wkKeys(nav.proj.id);
   const wks=keys.map(k=>{const ws=k.split("__")[1],data=sg(k,{days:{},notes:""});return{ws,data};})
     .filter(({data})=>{
       if(data.lumpSum&&(data.lumpSum.hours>0||data.lumpSum.materials>0))return true;
@@ -770,7 +773,7 @@ function calcDash(){
   const now=new Date(),ago30=new Date(now-30*864e5).toISOString().slice(0,10),ytdStart=now.getFullYear()+'-01-01';
   let h30=0,lab30=0,mat30=0,uninv=0,uninvProjs=new Set(),ytdLab=0,ytdMat=0;
   projects.forEach(p=>{
-    const keys=sl(K.wkPfx(p.id)),invdSet=new Set(getInvd(p.id)),rate=p.rate||45;
+    const keys=wkKeys(p.id),invdSet=new Set(getInvd(p.id)),rate=p.rate||45;
     keys.forEach(k=>{
       const ws=k.split("__")[1],data=sg(k,{days:{},notes:""});
       let wh=0,wm=0;
@@ -869,7 +872,7 @@ function rUninvoiced(a){
     if(p.archived||getCl(p.clientId).archived)return;
     const invdSet=new Set(getInvd(p.id)),rate=p.rate||45,cl=getCl(p.clientId);
     const uninvWks=[];
-    sl(K.wkPfx(p.id)).forEach(k=>{
+    wkKeys(p.id).forEach(k=>{
       const ws=k.split("__")[1];if(invdSet.has(ws))return;
       const data=sg(k,{days:{},notes:""});
       let wh=0,wm=0;
@@ -960,7 +963,7 @@ function rMileageDetail(a){
 
   projects.forEach(p=>{
     const cl=getCl(p.clientId);
-    sl(K.wkPfx(p.id)).forEach(k=>{
+    wkKeys(p.id).forEach(k=>{
       const data=sg(k,{days:{},notes:''});
       Object.entries(data.days||{}).forEach(([date,day])=>{
         if(date<ytdStart)return;
@@ -1220,7 +1223,7 @@ function calcYtdMiles(){
   const ytdStart=new Date().getFullYear()+'-01-01';
   let mi=0;
   projects.forEach(p=>{
-    sl(K.wkPfx(p.id)).forEach(k=>{
+    wkKeys(p.id).forEach(k=>{
       if(k.split('__')[1]<ytdStart)return;
       const data=sg(k,{days:{},notes:''});
       Object.values(data.days||{}).forEach(d=>{
@@ -1241,7 +1244,7 @@ async function scanHistoricalMileage(){
       cliMi[p.clientId]=cl.address?await getRoundTripMiles(cl.address):null;
     }
     const cmi=cliMi[p.clientId];
-    for(const k of sl(K.wkPfx(p.id))){
+    for(const k of wkKeys(p.id)){
       const data=sg(k,{days:{},notes:''});let chg=false;
       for(const[,day] of Object.entries(data.days||{})){
         if(day.timeIn&&day.miles===undefined&&cmi!==null){day.miles=cmi;chg=true;dc++;}
@@ -1290,7 +1293,7 @@ async function getRoundTripMilesCoords(destLat,destLng){
 function backfillVendorMiles(vkey,mi){
   let count=0;
   projects.forEach(p=>{
-    sl(K.wkPfx(p.id)).forEach(k=>{
+    wkKeys(p.id).forEach(k=>{
       const data=sg(k,{days:{},notes:''});let chg=false;
       Object.values(data.days||{}).forEach(day=>{
         (day.receipts||[]).forEach(rec=>{
@@ -1307,7 +1310,7 @@ function getVendorAppearances(){
   const map={};
   projects.forEach(p=>{
     const cl=getCl(p.clientId);
-    sl(K.wkPfx(p.id)).forEach(k=>{
+    wkKeys(p.id).forEach(k=>{
       const ws=k.split('__')[1];
       const data=sg(k,{days:{},notes:''});
       Object.entries(data.days||{}).forEach(([date,day])=>{
@@ -1334,7 +1337,7 @@ function vLabel(v){return v.name+(v.town?' · '+v.town:'');}
 function touchVendor(id){const l=getVendors(),v=l.find(x=>x.id===id);if(v){v.lastUsed=Date.now();saveVendors(l);}}
 function walkReceipts(fn,write=true){
   let n=0;
-  projects.forEach(p=>{sl(K.wkPfx(p.id)).forEach(k=>{
+  projects.forEach(p=>{wkKeys(p.id).forEach(k=>{
     const data=sg(k,{days:{},notes:''});let chg=false;
     Object.values(data.days||{}).forEach(day=>(day.receipts||[]).forEach(rec=>{if(fn(rec)){chg=true;n++;}}));
     if(chg&&write)ss(k,data);
