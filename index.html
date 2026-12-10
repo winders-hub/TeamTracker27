@@ -1603,6 +1603,19 @@ async function nomSearch(q,limit){
     if(!r.ok)return[];const d=await r.json();return Array.isArray(d)?d:[];
   }catch(e){console.log('Nominatim:',e);return[];}
 }
+// ── Phone location ──────────────────────────────────────────────────────────
+function getHere(){
+  return new Promise(res=>{
+    if(!navigator.geolocation)return res(null);
+    navigator.geolocation.getCurrentPosition(p=>res({lat:p.coords.latitude,lng:p.coords.longitude,acc:Math.round(p.coords.accuracy||0)}),()=>res(null),{enableHighAccuracy:true,timeout:10000,maximumAge:60000});
+  });
+}
+async function geoGranted(){try{return(await navigator.permissions.query({name:'geolocation'})).state==='granted';}catch{return false;}}
+async function nomReverse(lat,lng){
+  const wait=Math.max(0,1100-(Date.now()-_nomLast));if(wait)await new Promise(r=>setTimeout(r,wait));_nomLast=Date.now();
+  try{const r=await fetch('https://nominatim.openstreetmap.org/reverse?format=jsonv2&addressdetails=1&zoom=18&lat='+lat+'&lon='+lng);if(!r.ok)return null;return await r.json();}catch(e){return null;}
+}
+const placeOf=a=>(a&&(a.city||a.town||a.village||a.hamlet||a.municipality))||'';
 function vsAddrLine(r){
   const a=r.address||{},street=[a.house_number,a.road].filter(Boolean).join(' ');
   const place=a.city||a.town||a.village||a.hamlet||a.suburb||'';
@@ -1624,6 +1637,7 @@ function openVendorSheet(ctx){
     +'<button class="bsm" style="background:var(--border);color:var(--ink)" onclick="closeVendorSheet()">Close</button></div>'
     +'<div class="vsheet-b" id="vs-body"></div></div>';
   document.body.appendChild(bg);renderVS();
+  if(VS.mode==='pick')geoGranted().then(ok=>{if(ok&&document.getElementById('vsheet'))vsLocate();});
 }
 function closeVendorSheet(){const el=document.getElementById('vsheet');if(el)el.remove();}
 function renderVS(){
@@ -1635,9 +1649,10 @@ function renderVS(){
     if(c.type==='rec'){const rec=gday(c.d).receipts[c.i];if(rec&&(rec.vendorId||rec.vendor))clr='<button class="bsm" style="background:none;color:var(--err);width:100%;padding:10px;margin-top:4px" onclick="vsClearRec()">Clear vendor from this receipt</button>';}
     b.innerHTML=(c.type==='link'?'<div style="font-size:13px;color:var(--slate);line-height:1.5;margin-bottom:10px">Pick the saved vendor these receipts belong to, or add it. Every receipt typed as “'+esc(c.name)+'” gets linked.</div>':'')
       +'<input class="inp" id="vs-q" type="text" placeholder="Search saved vendors" value="'+esc(VS.q)+'" oninput="VS.q=this.value;renderVSList()" autocomplete="off" autocorrect="off">'
+      +'<div id="vs-here" style="margin-top:8px"></div>'
       +'<div id="vs-list" style="margin-top:10px"></div>'
       +'<button class="btnp" style="margin-top:4px" onclick="vsStartNew()">+ Add new vendor</button>'+clr;
-    renderVSList();
+    renderVSList();renderVSHere();
     return;
   }
   const f=VS.form,isEdit=c.type==='edit';
@@ -1651,7 +1666,8 @@ function renderVS(){
     +'<div><label class="lbl">Store name</label><input class="inp" id="vs-name" type="text" value="'+esc(f.name)+'" placeholder="e.g. Home Depot" autocomplete="off"></div>'
     +'<div style="display:flex;gap:8px"><div style="flex:1"><label class="lbl">Town</label><input class="inp" id="vs-town" type="text" value="'+esc(f.town)+'" placeholder="e.g. Tilton" autocomplete="off"></div>'
     +'<div style="width:72px"><label class="lbl">State</label><input class="inp" id="vs-state" type="text" value="'+esc(f.state||'NH')+'" maxlength="2" autocapitalize="characters" style="text-transform:uppercase;text-align:center"></div></div>'
-    +'<button class="btnp" onclick="vsFind()">Find location</button>'
+    +'<button class="btnp" style="background:var(--green)" onclick="vsUseHere()">&#x1F4CD; I\u2019m here \u2014 use my location</button>'
+    +'<button class="btnp" onclick="vsFind()">Find on the map</button>'
     +(isEdit?'<button class="bsm" style="background:var(--amberlt);color:var(--amber);padding:11px" onclick="vsSaveNameOnly()">Save name/town, keep current location</button>':'')
     +(c.type==='rec'||c.type==='link'?'<button class="bsm" style="background:none;color:var(--slate);padding:8px" onclick="VS.mode=\'pick\';renderVS()">&#8249; Back to saved vendors</button>':'')
     +'</div><div id="vs-res"></div>';
@@ -1660,7 +1676,9 @@ function renderVS(){
 function renderVSList(){
   const el=document.getElementById('vs-list');if(!el)return;
   const all=getVendors(),q=vNorm(VS.q);
+  const H=VS.here,dist=v=>(H&&v.lat!=null)?haversineKm(H.lat,H.lng,v.lat,v.lng):null;
   let list=all.slice().sort((a,b)=>(b.lastUsed||0)-(a.lastUsed||0)||a.name.localeCompare(b.name));
+  if(H)list.sort((a,b)=>(dist(a)??1e9)-(dist(b)??1e9));
   if(q)list=list.filter(v=>vNorm(v.name+' '+v.town).includes(q));
   if(!list.length){
     el.innerHTML='<div style="padding:10px 4px 14px;font-size:13px;color:var(--slate)">'+(all.length?'No saved vendor matches. Add it below.':'No vendors saved yet. Add your first one below.')+'</div>';
@@ -1669,8 +1687,58 @@ function renderVSList(){
   el.innerHTML='<div class="card">'+list.slice(0,40).map(v=>'<div class="vrow" onclick="vsChoose(\''+v.id+'\')"><div style="flex:1;min-width:0">'
     +'<div style="font-size:14px;font-weight:700;color:var(--ink)">'+esc(v.name)+'</div>'
     +'<div style="font-size:12px;color:var(--slate);margin-top:1px">'+esc(v.town)+(v.state&&v.state!=='NH'?', '+esc(v.state):'')
-    +(v.mi!=null?' &middot; '+v.mi+' mi':'')+(v.approx?' &middot; town center':'')+'</div></div></div>').join('')+'</div>';
+    +(v.mi!=null?' &middot; '+v.mi+' mi':'')+(v.approx?' &middot; town center':'')+'</div></div>'
+    +(dist(v)!=null?'<div style="font-size:12px;color:var(--slate);flex-shrink:0">'+(dist(v)<0.1?'here':dist(v)+' mi')+'</div>':'')+'</div>').join('')+'</div>';
 }
+function renderVSHere(){
+  const el=document.getElementById('vs-here');if(!el)return;
+  const H=VS.here;
+  if(!H){el.innerHTML='<button class="bsm" style="background:var(--greenlt);color:var(--green);width:100%;padding:9px" onclick="vsLocate()">&#x1F4CD; '+(VS.locating?'Finding you\u2026':'Show vendors near me')+'</button>';return;}
+  const near=getVendors().filter(v=>v.lat!=null).map(v=>({v,d:haversineKm(H.lat,H.lng,v.lat,v.lng)})).sort((a,b)=>a.d-b.d)[0];
+  el.innerHTML=(near&&near.d<=0.3&&VS.ctx.type!=='manage')?'<div class="vrow" style="background:var(--greenlt);border:1.5px solid var(--green);border-radius:12px" onclick="vsChoose(\''+near.v.id+'\')">'
+    +'<div style="flex:1;min-width:0"><div style="font-size:11px;font-weight:700;color:var(--green)">YOU\u2019RE AT</div><div style="font-size:15px;font-weight:800;color:var(--ink)">'+esc(near.v.name)+' <span style="font-weight:500;color:var(--slate);font-size:13px">&middot; '+esc(near.v.town)+'</span></div></div>'
+    +'<span style="color:var(--green);font-weight:700;font-size:13px">Use</span></div>':'<div style="font-size:12px;color:var(--slate);padding:2px 4px">Sorted by distance from you</div>';
+}
+async function vsLocate(){
+  VS.locating=true;renderVSHere();
+  const H=await getHere();VS.locating=false;
+  if(!H){toast('Couldn\u2019t get your location \u2014 check location permission');renderVSHere();return;}
+  VS.here=H;renderVSList();renderVSHere();
+}
+async function vsUseHere(){
+  const f=vsReadForm();
+  if(!f.name){toast('Enter the store name first');return;}
+  toast('Getting your location\u2026');
+  const H=VS.here&&Date.now()-(VS.here.t||0)<60000?VS.here:await getHere();
+  if(!H){toast('Couldn\u2019t get your location \u2014 check location permission');return;}
+  const rv=await nomReverse(H.lat,H.lng),a=(rv&&rv.address)||{};
+  if(!f.town)f.town=placeOf(a);
+  if(a.state&&/new hampshire/i.test(a.state))f.state='NH';
+  if(!f.town){toast('Couldn\u2019t tell which town \u2014 type it and try again');return;}
+  VS.form=f;
+  const dup=vsDupCheck(f);
+  if(dup&&VS.ctx.type!=='edit'){toast('Already saved \u2014 using it');vsChoose(dup.id);return;}
+  if(dup){toast('Another vendor already has that name and town');return;}
+  if(H.acc>150)toast('Location is rough (\u00b1'+H.acc+' m) \u2014 saving anyway');
+  const street=[a.house_number,a.road].filter(Boolean).join(' ');
+  await vsSave({lat:H.lat,lng:H.lng,addr:[street,f.town].filter(Boolean).join(', ')||f.town,approx:false,gps:true});
+}
+function vsShowAddr(){
+  const el=document.getElementById('vs-addr');if(!el)return;
+  el.innerHTML='<div style="display:flex;gap:6px;margin-top:8px"><input class="inp" id="vs-street" type="text" placeholder="e.g. 71 Main St" autocomplete="off" style="flex:1">'
+    +'<button class="bsm" style="background:var(--pine);color:var(--cream);padding:0 14px" onclick="vsFindAddr()">Find</button></div><div id="vs-addr-res"></div>';
+  setTimeout(()=>document.getElementById('vs-street')?.focus(),50);
+}
+async function vsFindAddr(){
+  const f=VS.form,st=(document.getElementById('vs-street')?.value||'').trim();if(!st)return;
+  const q=/,/.test(st)?st+(/\b[A-Z]{2}\b/.test(st)?'':', '+f.state):st+', '+f.town+', '+f.state;
+  const el=document.getElementById('vs-addr-res');if(el)el.innerHTML='<div style="padding:10px;font-size:13px;color:var(--slate)">Searching\u2026</div>';
+  const res=await nomSearch(q,3);VS.addrResults=res;
+  if(!el)return;
+  el.innerHTML=res.length?'<div class="card" style="margin-top:8px">'+res.map((r,i)=>'<div class="vrow" onclick="vsPickAddr('+i+')"><div style="flex:1;min-width:0;font-size:13px;color:var(--ink)">'+esc(vsAddrLine(r)||r.display_name)+'</div><span style="color:var(--pine);font-weight:700;font-size:13px">Use</span></div>').join('')+'</div>'
+    :'<div style="padding:10px;font-size:13px;color:var(--slate)">That address wasn\u2019t found. Check the spelling, or use your location when you\u2019re there.</div>';
+}
+async function vsPickAddr(i){const r=(VS.addrResults||[])[i];if(!r)return;await vsSave({lat:+r.lat,lng:+r.lon,addr:vsAddrLine(r)||r.display_name.split(',').slice(0,3).join(', '),approx:false});}
 function vsStartNew(){
   const q=(VS.q||'').trim();
   VS.mode='new';VS.form={name:q||VS.ctx.name||'',town:'',state:'NH'};renderVS();
@@ -1711,10 +1779,14 @@ async function vsFind(){
       +'<div style="font-size:12px;color:var(--slate);margin-top:2px">'+esc(line)+'</div></div>'
       +(dist!==null?'<div style="font-size:12px;color:var(--slate);flex-shrink:0">'+dist+' mi away</div>':'')+'</div>';
   });
+  h+='<div class="vrow" onclick="vsShowAddr()"><div style="flex:1;min-width:0">'
+    +'<div style="font-size:14px;font-weight:700;color:var(--pine)">Enter the street address</div>'
+    +'<div style="font-size:12px;color:var(--slate);margin-top:2px">Exact location when the store isn\u2019t on the map</div><div id="vs-addr" onclick="event.stopPropagation()"></div></div></div>';
   h+='<div class="vrow" onclick="vsUseTown()"><div style="flex:1;min-width:0">'
     +'<div style="font-size:14px;font-weight:700;color:var(--pine)">Use center of '+esc(f.town)+'</div>'
     +'<div style="font-size:12px;color:var(--slate);margin-top:2px">If the store isn’t listed. Mileage will be close, not exact.</div></div></div></div>';
   if(el)el.innerHTML=h;
+  if(!res.length)vsShowAddr();
 }
 async function vsPickResult(i){
   const r=VS.results[i];if(!r)return;
@@ -1723,7 +1795,9 @@ async function vsPickResult(i){
 }
 async function vsUseTown(){
   const f=VS.form;toast('Finding '+f.town+'…');
-  const r=(await nomSearch(f.town+', '+f.state,1))[0];
+  const rs=await nomSearch(f.town+', '+f.state,5);
+  const PT=['town','city','village','hamlet'];
+  const r=rs.find(x=>(x.category||x.class)==='place'&&PT.includes(x.type))||rs.find(x=>PT.includes(x.type))||rs[0]; // the town's own point, not the middle of its boundary
   if(!r){toast('Couldn’t find that town');return;}
   await vsSave({lat:+r.lat,lng:+r.lon,addr:f.town+', '+f.state+' (town center)',approx:true});
 }
