@@ -131,9 +131,9 @@ function mkK(u){
   const p=u==='dennis'?'carp-dennis-':'carp-dan-';
   return{cl:p+"cl",proj:p+"proj",wk:(pid,ws)=>p+"w-"+pid+"__"+ws,wkPfx:(pid)=>p+"w-"+pid+"__",
     img:(i)=>p+"img-"+i,invd:(pid)=>p+"invd-"+pid,last:p+"last",ytd:p+"ytd-open",
-    crd:p+"crd",exp:p+"exp",vnd:p+"vnd",gc:"carp-geocache",mc:"carp-mi-cache",vg:p+"vnd-geo",vendors:p+"vendors",manmi:p+"man-mi"};
+    crd:p+"crd",exp:p+"exp",vnd:p+"vnd",gc:"carp-geocache",mc:"carp-mi-cache",vg:p+"vnd-geo",vendors:p+"vendors",manmi:p+"man-mi",ovh:p+"ovh",ovhAbs:p+"ovh-abs"};
 }
-let K=CURRENT_USER?mkK(CURRENT_USER):{wk:()=>"",wkPfx:()=>"",img:()=>"",invd:()=>"",cl:"",proj:"",last:"",ytd:"",crd:"",exp:"",vnd:"",gc:"carp-geocache",mc:"carp-mi-cache",vg:"",vendors:"",manmi:""};
+let K=CURRENT_USER?mkK(CURRENT_USER):{wk:()=>"",wkPfx:()=>"",img:()=>"",invd:()=>"",cl:"",proj:"",last:"",ytd:"",crd:"",exp:"",vnd:"",gc:"carp-geocache",mc:"carp-mi-cache",vg:"",vendors:"",manmi:"",ovh:"",ovhAbs:""};
 
 function setUser(u){CURRENT_USER=u;localStorage.setItem('tt-user',u);K=mkK(u);}
 
@@ -234,6 +234,7 @@ function render(){
     case"archived-clients":rArchivedClients(a);break;
     case"uninvoiced":rUninvoiced(a);break;
     case"join-shared":rJoinShared(a);break;
+    case"overhead":rOverhead(a);break;
   }
 }
 
@@ -267,6 +268,10 @@ function rClients(a){
     +'<button onclick="go(\'expenses\')" style="background:var(--paper);border:1.5px solid var(--border);border-radius:12px;padding:11px 16px;width:100%;text-align:left;cursor:pointer;display:flex;align-items:center;gap:10px;margin-bottom:14px;font-family:inherit">'
     +'<span style="font-size:18px">&#x1F9FE;</span><span style="font-size:14px;font-weight:700;color:var(--ink)">My Business Expenses</span>'
     +'<svg style="margin-left:auto" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--slate)" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg></button>'
+    +'<button onclick="go(\'overhead\')" style="background:var(--paper);border:1.5px solid var(--border);border-radius:12px;padding:11px 16px;width:100%;text-align:left;cursor:pointer;display:flex;align-items:center;gap:10px;margin:-6px 0 14px;font-family:inherit">'
+      +'<span style="font-size:18px">&#x23F1;</span><span style="font-size:14px;font-weight:700;color:var(--ink)">Overhead Time</span>'
+      +(ovhBalance().open>0?'<span style="margin-left:auto;font-size:12px;font-weight:700;color:var(--amber)">'+ovhBalance().open+'h unabsorbed</span>':'<span style="margin-left:auto"></span>')
+      +'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--slate)" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg></button>'
     +(syncUrl?'<button onclick="go(\'join-shared\')" style="background:var(--paper);border:1.5px solid var(--border);border-radius:12px;padding:11px 16px;width:100%;text-align:left;cursor:pointer;display:flex;align-items:center;gap:10px;margin:-6px 0 14px;font-family:inherit">'
       +'<span style="font-size:18px">&#x1F91D;</span><span style="font-size:14px;font-weight:700;color:var(--ink)">Join a Shared Job</span>'
       +'<svg style="margin-left:auto" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--slate)" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg></button>':'')
@@ -722,6 +727,12 @@ function genInv(){
 // dropped from the labor lines and its minutes are spread evenly, in 15-min
 // steps, across the remaining days. Totals are unchanged.
 const FOLD_MAX_H=1.5;
+function spreadMinutes(days,M){ // add M minutes across days, evenly in 15-min steps
+  const n=days.length;if(!n||M<=0)return days;
+  const base=Math.floor(M/n/15)*15;let left=M-base*n;const add=days.map(()=>base);
+  for(let i=0;left>0;i=(i+1)%n){const q=Math.min(15,left);add[i]+=q;left-=q;}
+  return days.map((d,i)=>add[i]?{...d,extra:+(((d.extra||0)*60+add[i])/60).toFixed(2),h:+((Math.round(d.h*60)+add[i])/60).toFixed(2)}:d);
+}
 function foldShortDays(labDays){
   const toMin=h=>Math.round(h*60);
   const short=labDays.filter(d=>d.h<=FOLD_MAX_H),keep=labDays.filter(d=>d.h>FOLD_MAX_H);
@@ -734,6 +745,68 @@ function foldShortDays(labDays){
   return{days,folded:short.map(d=>({date:d.date,h:d.h})),into:add.filter(x=>x>0).length};
 }
 function toggleFold(){nav.noFold=!nav.noFold;render();}
+// ── Overhead: unbilled time not tied to a client ────────────────────────────
+// Logged on the Overhead screen. Each invoice can absorb overhead up to 10% of
+// its labor hours, spread into that invoice's day lines (no separate line). Absorption is
+// recorded per invoice number when the invoice is shared / saved / printed.
+const OVH_CAP=0.10;
+const getOvh=()=>sg(K.ovh,[])||[];
+const getOvhAbs=()=>sg(K.ovhAbs,[])||[];
+function ovhBalance(exceptInvn){
+  const logged=getOvh().reduce((s,e)=>s+(+e.h||0),0);
+  const absorbed=getOvhAbs().filter(a=>a.id!==exceptInvn).reduce((s,a)=>s+(+a.h||0),0);
+  return{logged:+logged.toFixed(2),absorbed:+absorbed.toFixed(2),open:+Math.max(0,logged-absorbed).toFixed(2)};
+}
+function ovhForInvoice(invn,laborH){
+  const open=ovhBalance(invn).open,cap=Math.floor(laborH*OVH_CAP*4)/4;
+  return{h:Math.floor(Math.min(open,cap)*4)/4,open,cap};
+}
+function toggleOvh(){nav.noOvh=!nav.noOvh;render();}
+function recordOvhAbs(){
+  const x=buildInvData(),list=getOvhAbs().filter(a=>a.id!==x.invn);
+  if(x.ovhH>0)list.push({id:x.invn,h:x.ovhH,pid:nav.proj.id,client:x.cl.name||'',project:nav.proj.name||'',date:tod()});
+  ss(K.ovhAbs,list);
+}
+function addOvh(){
+  const date=document.getElementById('ov-date').value||tod();
+  const h=+(parseFloat(document.getElementById('ov-h').value)||0).toFixed(2);
+  const note=document.getElementById('ov-note').value.trim();
+  if(h<=0){toast('Enter hours');return;}
+  ss(K.ovh,[...getOvh(),{id:uid(),date,h,note}]);toast(h+'h overhead logged');render();
+}
+function delOvh(id){if(!confirm('Delete this overhead entry?'))return;ss(K.ovh,getOvh().filter(e=>e.id!==id));render();}
+function undoOvhAbs(id){
+  if(!confirm('Put this overhead back in the unabsorbed balance?\n\nUse this if '+id+' was never actually sent.'))return;
+  ss(K.ovhAbs,getOvhAbs().filter(a=>a.id!==id));render();
+}
+function rOverhead(a){
+  const b=ovhBalance(),ents=getOvh().slice().sort((x,y)=>y.date.localeCompare(x.date)),abs=getOvhAbs().slice().sort((x,y)=>y.date.localeCompare(x.date));
+  const lbl='font-size:11px;font-weight:700;color:var(--slate);text-transform:uppercase;letter-spacing:.7px';
+  let html='<div class="topbar"><button class="back" onclick="go(\'clients\')">&#8249;</button><div style="flex:1;font-size:16px;font-weight:700">Overhead Time</div></div><div class="bp">'
+    +'<div class="dash-stat" style="margin-bottom:14px;border-color:'+(b.open>0?'var(--amber)':'var(--border)')+'"><div style="'+lbl+';margin-bottom:8px">Unabsorbed</div>'
+    +'<div class="dash-num" style="color:'+(b.open>0?'var(--amber)':'var(--pine)')+'">'+b.open+'h</div>'
+    +'<div class="dash-sub">'+b.logged+'h logged &middot; '+b.absorbed+'h recovered on invoices</div>'
+    +'<div style="font-size:12px;color:var(--slate);margin-top:8px;line-height:1.5">Each invoice recovers up to '+(OVH_CAP*100)+'% of its labor hours spread across its labor days, with no separate line.</div></div>'
+    +'<div style="'+lbl+';margin:4px 0 8px">Log time</div><div class="card"><div class="cbody" style="display:flex;flex-direction:column;gap:10px">'
+    +'<div style="display:flex;gap:8px"><div style="flex:1"><label class="lbl">Date</label><input class="inp" id="ov-date" type="date" value="'+tod()+'"></div>'
+    +'<div style="width:96px"><label class="lbl">Hours</label><input class="inp" id="ov-h" type="number" inputmode="decimal" step="0.25" placeholder="1.5"></div></div>'
+    +'<div><label class="lbl">What it was</label><input class="inp" id="ov-note" type="text" placeholder="e.g. estimate for Smith, tool pickup, invoicing"></div>'
+    +'<button class="btnp" onclick="addOvh()">Add Overhead Time</button></div></div>';
+  if(ents.length){
+    html+='<div style="'+lbl+';margin:14px 0 8px">Logged</div><div class="card">'
+      +ents.map(e=>'<div class="vrow"><div style="flex:1;min-width:0"><div style="font-size:14px;font-weight:700;color:var(--ink)">'+e.h+'h <span style="font-weight:500;color:var(--slate);font-size:12px">&middot; '+fd(e.date)+'</span></div>'
+        +(e.note?'<div style="font-size:12px;color:var(--slate);margin-top:1px">'+esc(e.note)+'</div>':'')+'</div>'
+        +'<button class="bsm" style="background:var(--errlt);color:var(--err);padding:6px 10px" onclick="delOvh(\''+e.id+'\')">&#x1F5D1;</button></div>').join('')+'</div>';
+  }
+  if(abs.length){
+    html+='<div style="'+lbl+';margin:14px 0 8px">Recovered on invoices</div><div class="card">'
+      +abs.map(x=>'<div class="vrow"><div style="flex:1;min-width:0"><div style="font-size:14px;font-weight:700;color:var(--ink)">'+x.h+'h <span style="font-weight:500;color:var(--slate);font-size:12px">&middot; '+esc(x.id)+'</span></div>'
+        +'<div style="font-size:12px;color:var(--slate);margin-top:1px">'+esc(x.client)+(x.project?' &mdash; '+esc(x.project):'')+' &middot; '+fd(x.date)+'</div></div>'
+        +'<button class="bsm" style="background:var(--paper);color:var(--slate);border:1px solid var(--border);font-size:11px" onclick="undoOvhAbs(\''+esc(x.id)+'\')">Undo</button></div>').join('')+'</div>';
+  }
+  a.innerHTML=html+'</div>';
+}
+
 function buildInvData(){
   const sws=[...nav.wks].sort(),cl=getCl(nav.proj.clientId),rate=nav.proj.rate||45;
   const wdata=sws.map(ws=>({ws,data:sg(K.wk(nav.proj.id,ws),{days:{},notes:""})}));
@@ -750,7 +823,7 @@ function buildInvData(){
   const rawLab=allDays.filter(d=>d.h>0);
   const fold=nav.noFold?{days:rawLab,folded:[],into:0}:foldShortDays(rawLab);
   const foldable=foldShortDays(rawLab).folded.length>0;
-  const labDays=fold.days;
+  let labDays=fold.days;
   const th=+labDays.reduce((s,d)=>s+d.h,0).toFixed(2),lab=+(th*rate).toFixed(2);
   const lumpHrs=+lumpWks.reduce((s,w)=>s+(w.hours||0),0).toFixed(2),lumpLab=+(lumpHrs*rate).toFixed(2);
   const lumpMat=+lumpWks.reduce((s,w)=>s+(w.materials||0),0).toFixed(2);
@@ -760,13 +833,16 @@ function buildInvData(){
   const allDates=[...allDays.map(d=>d.date),...lumpWks.map(w=>w.ws)].sort();
   const dr=allDates.length===0?"":allDates.length===1?fd(allDates[0]):fd(allDates[0])+" \u2013 "+fd(allDates[allDates.length-1]);
   if(!nav.invn)nav.invn=genInvn();const invn=nav.invn;
+  const ovhOpt=ovhForInvoice(invn,labDays.length?th+lumpHrs:0),ovhH=nav.noOvh?0:ovhOpt.h,ovhAmt=+(ovhH*rate).toFixed(2);
+  if(ovhH>0)labDays=spreadMinutes(labDays,Math.round(ovhH*60)); // overhead feathered into the day lines
+  const laborAll=+(laborTotal+ovhAmt).toFixed(2);
   const prepaidCredit=nav.prepaidCredit||{hours:0,amount:0};
-  const amtDue=+Math.max(0,laborTotal+mat-prepaidCredit.amount).toFixed(2);
-  return{allDays,labDays,th,lab,lumpWks,lumpHrs,lumpLab,lumpMat,allR,dayMat,mat,laborTotal,tot,dr,invn,notesStr:notesArr.filter(Boolean).join("\n\n"),rate,cl,prepaidCredit,amtDue,fold,foldable};
+  const amtDue=+Math.max(0,laborAll+mat-prepaidCredit.amount).toFixed(2);
+  return{allDays,labDays,th,lab,lumpWks,lumpHrs,lumpLab,lumpMat,allR,dayMat,mat,laborTotal,tot,dr,invn,notesStr:notesArr.filter(Boolean).join("\n\n"),rate,cl,prepaidCredit,amtDue,fold,foldable,ovhH,ovhAmt,ovhOpt,laborAll,thAll:+(th+lumpHrs+ovhH).toFixed(2)};
 }
 
 function rInvoice(a){
-  const{allDays,labDays,th,lab,lumpWks,lumpHrs,lumpLab,lumpMat,allR,mat,laborTotal,tot,dr,invn,notesStr,rate,cl,prepaidCredit,amtDue,fold,foldable}=buildInvData();
+  const{allDays,labDays,th,lab,lumpWks,lumpHrs,lumpLab,lumpMat,allR,mat,laborTotal,tot,dr,invn,notesStr,rate,cl,prepaidCredit,amtDue,fold,foldable,ovhH,ovhAmt,ovhOpt,laborAll,thAll}=buildInvData();
   let html='<div class="topbar"><button class="back" onclick="go(\'list\',{proj:nav.proj})">&#8249;</button>'
     +'<div style="flex:1;font-size:16px;font-weight:700">Invoice Preview</div>'
     +'<div style="display:flex;gap:6px"><button class="bsm" style="background:var(--amber);color:white" onclick="shareInvoice()">Share</button>'
@@ -778,6 +854,10 @@ function rInvoice(a){
       +'<div style="flex:1;min-width:0"><div style="font-size:14px;font-weight:700;color:var(--ink)">Spread short days</div>'
       +'<div style="font-size:12px;color:var(--slate);margin-top:2px;line-height:1.4">'+(nav.noFold?'Days of '+FOLD_MAX_H+'h or less are listed on their own.'
         :fold.folded.map(f=>fd(f.date)+' ('+f.h+'h)').join(', ')+' spread across '+fold.into+' day'+(fold.into!==1?'s':'')+'. Total unchanged.')+'</div></div></div></div>':'')
+    +(ovhOpt.open>0&&(labDays.length>0||lumpWks.length>0)?'<div class="card" style="margin-bottom:12px"><div style="padding:12px 16px;display:flex;align-items:center;gap:12px;cursor:pointer" onclick="toggleOvh()">'
+      +'<div class="chk'+(nav.noOvh?'':' on')+'">'+(nav.noOvh?'':'<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="3.5" stroke-linecap="round"><polyline points="20 6 9 17 4 12"/></svg>')+'</div>'
+      +'<div style="flex:1;min-width:0"><div style="font-size:14px;font-weight:700;color:var(--ink)">Include overhead</div>'
+      +'<div style="font-size:12px;color:var(--slate);margin-top:2px;line-height:1.4">'+(ovhOpt.h>0?ovhOpt.h+'h spread across the labor days (max '+(OVH_CAP*100)+'% of labor) &middot; ':'Invoice too small to add any &middot; ')+ovhOpt.open+'h unabsorbed</div></div></div></div>':'')
     +'<div style="background:white;border-radius:14px;border:1px solid var(--border);overflow:hidden">'
     +'<div style="background:var(--pine);padding:20px 22px"><div style="color:var(--cream);font-size:20px;font-weight:800;margin-bottom:6px">'+esc(ME.name)+'</div>'
     +'<div style="color:#9BBFA9;font-size:12px;line-height:1.9">'+esc(ME.line1)+'<br>'+esc(ME.phone)+'<br>Venmo: '+esc(ME.venmo)+' &middot; Zelle: '+esc(ME.zelle)+'</div></div>'
@@ -793,7 +873,7 @@ function rInvoice(a){
     html+='<div style="font-size:11px;font-weight:700;color:var(--slate);text-transform:uppercase;letter-spacing:.7px;margin-bottom:10px">Labor</div>';
     labDays.forEach(d=>{html+='<div style="display:flex;justify-content:space-between;margin-bottom:6px;align-items:baseline"><div><span style="font-size:13px;font-weight:600">'+esc(fdl(d.date))+'</span><span style="font-size:12px;color:var(--slate);margin-left:8px">'+(d.extra?'':(d.timeIn||"")+'\u2013'+(d.timeOut||"")+' &middot; ')+d.h+'h</span></div><span style="font-size:13px;font-weight:700;color:var(--pine);font-variant-numeric:tabular-nums">'+f$(d.h*rate)+'</span></div>';});
     lumpWks.forEach(w=>{html+='<div style="display:flex;justify-content:space-between;margin-bottom:6px;align-items:baseline"><div><span style="font-size:13px;font-weight:600">'+wkLabel(w.ws)+' (summary)</span><span style="font-size:12px;color:var(--slate);margin-left:8px">'+(w.hours||0)+'h'+(w.note?' &middot; '+esc(w.note):'')+'</span></div><span style="font-size:13px;font-weight:700;color:var(--pine);font-variant-numeric:tabular-nums">'+f$((w.hours||0)*rate)+'</span></div>';});
-    html+='<div style="display:flex;justify-content:space-between;margin-top:8px;padding-top:8px;border-top:1px solid var(--border)"><span style="font-size:13px;color:var(--slate)">Labor Subtotal ('+(+(th+lumpHrs).toFixed(2))+'h @ '+f$(rate)+'/hr)</span><span style="font-size:14px;font-weight:700;color:var(--pine);font-variant-numeric:tabular-nums">'+f$(laborTotal)+'</span></div>';
+    html+='<div style="display:flex;justify-content:space-between;margin-top:8px;padding-top:8px;border-top:1px solid var(--border)"><span style="font-size:13px;color:var(--slate)">Labor Subtotal ('+thAll+'h @ '+f$(rate)+'/hr)</span><span style="font-size:14px;font-weight:700;color:var(--pine);font-variant-numeric:tabular-nums">'+f$(laborAll)+'</span></div>';
   }
   if((labDays.length>0||lumpWks.length>0)&&allR.length>0)html+='<div class="sep"></div>';
   if(allR.length>0){
@@ -827,7 +907,7 @@ function invoiceFilename(cl){
   return name+'_'+tod()+'.pdf';
 }
 async function buildPDFDoc(light=false){
-  const{allDays,labDays,th,lab,lumpWks,lumpHrs,lumpLab,lumpMat,allR,mat,laborTotal,tot,dr,invn,notesStr,rate,cl,prepaidCredit,amtDue}=buildInvData();
+  const{allDays,labDays,th,lab,lumpWks,lumpHrs,lumpLab,lumpMat,allR,mat,laborTotal,tot,dr,invn,notesStr,rate,cl,prepaidCredit,amtDue,ovhH,ovhAmt,laborAll,thAll}=buildInvData();
   const{jsPDF}=window.jspdf;
   const doc=new jsPDF('p','mm','letter');
   const pw=215.9,ml=20,mr=20,cw=pw-ml-mr;let y=0;
@@ -856,8 +936,8 @@ async function buildPDFDoc(light=false){
      ...lumpWks.map(w=>({label:wkLabel(w.ws)+' (summary)',sub:(w.hours||0)+'h'+(w.note?' \u00b7 '+w.note:''),val:(w.hours||0)*rate}))
     ].forEach(row=>{chkPg(7);doc.setTextColor(26,26,26);doc.setFontSize(10);doc.setFont('helvetica','bold');doc.text(row.label,ml,y);doc.setFont('helvetica','normal');doc.setTextColor(90,100,114);doc.setFontSize(9);doc.text(row.sub,ml+55,y);doc.setTextColor(30,59,42);doc.setFontSize(10);doc.setFont('helvetica','bold');doc.text(f$(row.val),pw-mr,y,{align:'right'});y+=6;});
     chkPg(8);y+=2;doc.setDrawColor(216,208,196);doc.line(ml,y,pw-mr,y);y+=5;
-    doc.setTextColor(90,100,114);doc.setFontSize(9);doc.setFont('helvetica','normal');doc.text('Labor Subtotal ('+(+(th+lumpHrs).toFixed(2))+'h @ '+f$(rate)+'/hr)',ml,y);
-    doc.setTextColor(30,59,42);doc.setFont('helvetica','bold');doc.text(f$(laborTotal),pw-mr,y,{align:'right'});y+=10;
+    doc.setTextColor(90,100,114);doc.setFontSize(9);doc.setFont('helvetica','normal');doc.text('Labor Subtotal ('+thAll+'h @ '+f$(rate)+'/hr)',ml,y);
+    doc.setTextColor(30,59,42);doc.setFont('helvetica','bold');doc.text(f$(laborAll),pw-mr,y,{align:'right'});y+=10;
   }
   if(allR.length>0){
     chkPg(15);doc.setDrawColor(216,208,196);doc.line(ml,y,pw-mr,y);y+=8;
@@ -891,12 +971,13 @@ async function buildPDFDoc(light=false){
   }
   return{doc,invn,cl,dr};
 }
-async function doPDF(){if(!window.jspdf){toast("PDF library not loaded");return;}toast("Building PDF...");const{doc,cl}=await buildPDFDoc();doc.save(invoiceFilename(cl));toast('PDF downloaded');}
-async function doPrintPDF(){if(!window.jspdf){toast("PDF library not loaded");return;}toast("Building print PDF...");const{doc,cl}=await buildPDFDoc(true);doc.save(invoiceFilename(cl));toast('Print PDF downloaded');}
+async function doPDF(){if(!window.jspdf){toast("PDF library not loaded");return;}toast("Building PDF...");const{doc,cl}=await buildPDFDoc();recordOvhAbs();doc.save(invoiceFilename(cl));toast('PDF downloaded');}
+async function doPrintPDF(){if(!window.jspdf){toast("PDF library not loaded");return;}toast("Building print PDF...");const{doc,cl}=await buildPDFDoc(true);recordOvhAbs();doc.save(invoiceFilename(cl));toast('Print PDF downloaded');}
 async function shareInvoice(){
   if(!window.jspdf){toast("PDF library not loaded");return;}
   toast("Building PDF...");
   const{doc,invn,cl,dr}=await buildPDFDoc();
+  recordOvhAbs();
   const blob=doc.output('blob');
   const filename=invoiceFilename(cl);
   const subject='Invoice \u2014 '+(nav.proj.name||'')+(dr?' \u2014 '+dr:'');
@@ -958,6 +1039,9 @@ function rDash(a){
     +'<div style="font-size:11px;font-weight:700;color:var(--slate);text-transform:uppercase;letter-spacing:.7px;margin-bottom:8px">Uninvoiced <span style="font-size:10px;font-weight:600;color:var(--slate);opacity:.7">TAP TO VIEW ›</span></div>'
     +'<div class="dash-num" style="color:'+(d.uninv>0?'var(--amber)':'var(--pine)')+'">'+f$(d.uninv)+'</div>'
     +'<div class="dash-sub">across '+d.uninvProjCount+' project'+(d.uninvProjCount!==1?'s':'')+'</div></div>'
+    +(()=>{const ob=ovhBalance();return ob.logged>0?'<div class="dash-stat" style="cursor:pointer;border-color:'+(ob.open>0?'var(--amber)':'var(--border)')+'" onclick="go(\'overhead\')">'
+      +'<div style="font-size:11px;font-weight:700;color:var(--slate);text-transform:uppercase;letter-spacing:.7px;margin-bottom:8px">Unabsorbed Overhead <span style="font-size:10px;font-weight:600;opacity:.7">TAP TO VIEW \u203a</span></div>'
+      +'<div class="dash-num" style="color:'+(ob.open>0?'var(--amber)':'var(--pine)')+'">'+ob.open+'h</div><div class="dash-sub">'+ob.logged+'h logged &middot; '+ob.absorbed+'h recovered</div></div>':'';})()
     +'<div class="dash-stat" style="padding:0;overflow:hidden;border-color:'+(totalOwed>0?'var(--err)':'var(--border)')+'">'
     +'<div style="padding:14px 16px"><div style="font-size:11px;font-weight:700;color:var(--slate);text-transform:uppercase;letter-spacing:.7px;margin-bottom:8px">&#x1F4B3; To Pay Back</div>'
     +'<div class="dash-num" style="color:'+(totalOwed>0?'var(--err)':'var(--pine)')+'">'+f$(totalOwed)+'</div>'
