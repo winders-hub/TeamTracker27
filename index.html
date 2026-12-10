@@ -452,6 +452,14 @@ function sumHTML(){
     +'<div style="padding:0 16px 14px"><button class="btnp" style="background:var(--amber)" onclick="go(\'invoice\',{proj:nav.proj,wks:[nav.ws]})">Generate Invoice</button></div></div>';
 }
 
+// Empty time picker opens on the nearest 15 minutes from now; Done without scrolling keeps it
+function tPre(el){
+  if(el.value)return;
+  const n=new Date(),m=Math.round((n.getHours()*60+n.getMinutes())/15)*15;
+  if(m<5*60||m>21*60+45)return;
+  el.value=String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0');el.dataset.pre=el.value;
+}
+function tBlur(el,fn,d){const pre=el.dataset.pre;delete el.dataset.pre;if(pre&&el.value===pre)fn(d,el.value);}
 function timeOpts(sel){
   let o='<option value="">--</option>';
   for(let h=5;h<=21;h++){
@@ -485,9 +493,9 @@ function rWeek(a){
       +'<span class="dhr" id="h-'+date+'">'+(h>0?h+"h":"")+'</span>'
       +(hd?'<button onclick="clearDay(\''+date+'\')" class="bsm" style="background:var(--errlt);color:var(--err);font-size:11px;padding:3px 8px">Clear</button>':"")
       +'</div><div class="trow">'
-      +'<select class="tinp" onchange="utIn(\''+date+'\',this.value)">'+timeOpts(day.timeIn||'')+'</select>'
+      +'<select class="tinp" ontouchstart="tPre(this)" onmousedown="tPre(this)" onfocus="tPre(this)" onblur="tBlur(this,utIn,\''+date+'\')" onchange="delete this.dataset.pre;utIn(\''+date+'\',this.value)">'+timeOpts(day.timeIn||'')+'</select>'
       +'<span class="tdash">&#8211;</span>'
-      +'<select class="tinp" onchange="utOut(\''+date+'\',this.value)">'+timeOpts(day.timeOut||'')+'</select>'
+      +'<select class="tinp" ontouchstart="tPre(this)" onmousedown="tPre(this)" onfocus="tPre(this)" onblur="tBlur(this,utOut,\''+date+'\')" onchange="delete this.dataset.pre;utOut(\''+date+'\',this.value)">'+timeOpts(day.timeOut||'')+'</select>'
       +(h>0?'<div class="ttot">'+h+'h</div>':"")
       +'</div>'
       +'<div id="mi-'+date+'" style="padding:0 14px 6px;min-height:20px">'
