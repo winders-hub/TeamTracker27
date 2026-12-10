@@ -1666,6 +1666,8 @@ function rSettings(a){
     +'<div style="font-size:11px;font-weight:700;color:var(--slate);text-transform:uppercase;letter-spacing:.7px;margin:16px 0 8px">One-Time Data Push</div>'
     +'<div class="card"><div class="cbody" style="display:flex;flex-direction:column;gap:10px">'
     +'<div style="font-size:13px;color:var(--slate);line-height:1.5">If you have data on this device not yet in Sheets, push it up now.</div>'
+    +'<div style="font-size:13px;color:var(--slate);line-height:1.5"><strong>Merge</strong> combines this device and Sheets both ways. Nothing is deleted; this device wins any conflict.'+(localStorage.getItem(MERGE_FLAG)?' Last merged '+fd(localStorage.getItem(MERGE_FLAG).slice(0,10))+'.':'')+'</div>'
+    +'<button class="btnp" onclick="mergeNow()">Merge with Sheets</button>'
     +'<button class="btnp" style="background:var(--amber)" onclick="pushAll()">Push This Device\'s Data to Sheets</button>'
     +'<div style="font-size:13px;color:var(--slate);line-height:1.5;margin-top:4px">To restore data from Sheets onto a new device, pull it down. <strong>Warning: this overwrites local data.</strong></div>'
     +'<button class="btnp" style="background:var(--slate)" onclick="pullAll()">Pull from Sheets to This Device</button>'
@@ -1695,6 +1697,83 @@ async function saveSyncUrl(){
   const url=document.getElementById("surl").value.trim();syncUrl=url;localStorage.setItem("carp-sync-url",url);toast("Testing connection...");
   try{const r=await fetch(url+"?action=getAll",{redirect:"follow"});const d=await r.json();toast(d.ok?"Connected \u2713":"Error \u2014 check script");}catch{toast("Connection failed \u2014 check URL");}
 }
+// ── Two-way merge with Google Sheets ────────────────────────────────────────
+// Combines this device's data with the sheet. For Dennis, old pre-TeamTracker
+// keys in the sheet (carp-cl, carp-w-…) are mapped onto carp-dennis-… first.
+// On any conflict this device wins; nothing is ever deleted. Runs once
+// automatically per device (MERGE_FLAG), and from Settings on demand.
+const MERGE_FLAG='tt-merged-v1';
+const LEGACY_SKIP=['carp-sync-url','carp-geocache','carp-mi-cache'];
+function mergeVal(key,a,b){ // a wins over b
+  if(a==null)return b;if(b==null)return a;
+  if(/-w-.+__/.test(key)&&a&&b&&typeof a==='object'&&typeof b==='object'&&a.days&&b.days){
+    const out={...b,...a,days:{...b.days,...a.days}};
+    if(!a.notes&&b.notes)out.notes=b.notes;
+    return out;
+  }
+  if(Array.isArray(a)&&Array.isArray(b)){
+    const isRec=x=>x&&typeof x==='object'&&x.id;
+    if(a.every(isRec)&&b.every(isRec)){const ids=new Set(a.map(x=>x.id));return[...a,...b.filter(x=>!ids.has(x.id))];}
+    if(a.every(x=>typeof x!=='object')&&b.every(x=>typeof x!=='object'))return[...new Set([...a,...b])];
+    return a;
+  }
+  if(typeof a==='object'&&typeof b==='object'&&!Array.isArray(a)&&!Array.isArray(b))return{...b,...a};
+  return a;
+}
+function mergePlan(remoteData,user,localGet,localKeys){
+  const pfx=user==='dennis'?'carp-dennis-':'carp-dan-';
+  const P=s=>{try{return JSON.parse(s);}catch{return null;}};
+  const skip=k=>k.includes('img-')||k==='tt-user'||k===pfx+'last'||k===pfx+'ytd-open';
+  const rem={};
+  if(user==='dennis')Object.entries(remoteData).forEach(([k,v])=>{
+    if(!k.startsWith('carp-')||k.startsWith('carp-dennis-')||k.startsWith('carp-dan-')||LEGACY_SKIP.includes(k))return;
+    const nk=pfx+k.slice(5);if(skip(nk))return;
+    rem[nk]=nk in rem?mergeVal(nk,rem[nk],P(v)):P(v);
+  });
+  Object.entries(remoteData).forEach(([k,v])=>{
+    if(!k.startsWith(pfx)||skip(k))return;
+    rem[k]=mergeVal(k,P(v),rem[k]??null);
+  });
+  const local={};localKeys.filter(k=>k.startsWith(pfx)&&!skip(k)).forEach(k=>local[k]=P(localGet(k)));
+  const toLocal={},toSheet={};
+  new Set([...Object.keys(local),...Object.keys(rem)]).forEach(k=>{
+    const m=mergeVal(k,local[k]??null,rem[k]??null);if(m==null)return;
+    const s=JSON.stringify(m);
+    if(localGet(k)!==s)toLocal[k]=s;
+    if(remoteData[k]!==s)toSheet[k]=s;
+  });
+  return{toLocal,toSheet};
+}
+async function mergeWithSheets(){
+  if(!syncUrl||!CURRENT_USER)return null;
+  let remote;
+  try{
+    const ctrl=new AbortController(),t=setTimeout(()=>ctrl.abort(),20000);
+    const r=await fetch(syncUrl+'?action=getAll',{redirect:'follow',signal:ctrl.signal});clearTimeout(t);
+    const d=await r.json();if(!d.ok||!d.data)return null;remote=d.data;
+  }catch(e){console.log('Merge pull:',e);return null;}
+  flushWeek();
+  const keys=[];for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(k)keys.push(k);}
+  const{toLocal,toSheet}=mergePlan(remote,CURRENT_USER,k=>localStorage.getItem(k),keys);
+  const nUp=Object.keys(toSheet).length;
+  if(nUp){
+    try{
+      const r=await fetch(syncUrl,{method:'POST',redirect:'follow',body:JSON.stringify({action:'setMany',data:toSheet})});
+      const d=await r.json();if(!d.ok)return null;
+    }catch(e){console.log('Merge push:',e);return null;}
+  }
+  Object.entries(toLocal).forEach(([k,v])=>{try{localStorage.setItem(k,v);}catch{}});
+  localStorage.setItem(MERGE_FLAG,new Date().toISOString());
+  clients=sg(K.cl,[])||[];projects=sg(K.proj,[])||[];
+  reloadWeek();
+  return{local:Object.keys(toLocal).length,sheet:nUp};
+}
+async function mergeNow(){
+  toast('Merging with Sheets…');
+  const r=await mergeWithSheets();
+  if(!r){toast('Merge failed — check connection');return;}
+  toast(r.local+' updated here · '+r.sheet+' sent to Sheets');render();
+}
 async function pushAll(){toast("Pushing to Sheets...");const ok=await pushToSheets();toast(ok?"All data pushed \u2713":"Push failed \u2014 check URL");}
 async function pullAll(){
   if(!confirm("This will overwrite your local data with whatever is in Google Sheets. Continue?"))return;
@@ -1716,12 +1795,17 @@ async function boot(){
   }
   go("clients");
 }
+function autoMerge(){
+  if(!CURRENT_USER||localStorage.getItem(MERGE_FLAG))return;
+  mergeWithSheets().then(r=>{if(r&&(r.local||r.sheet)){toast('Synced with Sheets \u2713');render();}});
+}
 
 function chooseUser(u){
   const isFirst=!localStorage.getItem('tt-user');
   setUser(u);
   if(isFirst&&u==='dennis')migrateToUser('dennis');
   boot();
+  autoMerge();
 }
 
 function rUserPicker(a){
@@ -1742,6 +1826,7 @@ if("serviceWorker" in navigator){
     .catch(e=>console.log("SW:",e));
 }
 boot();
+autoMerge();
 </script>
 </body>
 </html>
