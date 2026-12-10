@@ -591,6 +591,24 @@ function genInv(){
   go("invoice",{proj:nav.proj,wks:ws,invn:genInvn(),prepaidCredit});
 }
 
+
+// ── Floating hours: fold short days into the other days of an invoice ───────
+// Invoice-only: logged timesheets are never changed. A day with <=1.5h is
+// dropped from the labor lines and its minutes are spread evenly, in 15-min
+// steps, across the remaining days. Totals are unchanged.
+const FOLD_MAX_H=1.5;
+function foldShortDays(labDays){
+  const toMin=h=>Math.round(h*60);
+  const short=labDays.filter(d=>d.h<=FOLD_MAX_H),keep=labDays.filter(d=>d.h>FOLD_MAX_H);
+  if(!short.length||!keep.length)return{days:labDays,folded:[],into:0};
+  const M=short.reduce((s,d)=>s+toMin(d.h),0),n=keep.length;
+  const base=Math.floor(M/n/15)*15;let left=M-base*n;
+  const add=keep.map(()=>base);
+  for(let i=0;left>0;i=(i+1)%n){const q=Math.min(15,left);add[i]+=q;left-=q;}
+  const days=keep.map((d,i)=>add[i]?{...d,extra:+(add[i]/60).toFixed(2),h:+((toMin(d.h)+add[i])/60).toFixed(2)}:d);
+  return{days,folded:short.map(d=>({date:d.date,h:d.h})),into:add.filter(x=>x>0).length};
+}
+function toggleFold(){nav.noFold=!nav.noFold;render();}
 function buildInvData(){
   const sws=[...nav.wks].sort(),cl=getCl(nav.proj.clientId),rate=nav.proj.rate||45;
   const wdata=sws.map(ws=>({ws,data:sg(K.wk(nav.proj.id,ws),{days:{},notes:""})}));
@@ -604,7 +622,10 @@ function buildInvData(){
     });
   });
   allDays.sort((a,b)=>a.date.localeCompare(b.date));
-  const labDays=allDays.filter(d=>d.h>0);
+  const rawLab=allDays.filter(d=>d.h>0);
+  const fold=nav.noFold?{days:rawLab,folded:[],into:0}:foldShortDays(rawLab);
+  const foldable=foldShortDays(rawLab).folded.length>0;
+  const labDays=fold.days;
   const th=+labDays.reduce((s,d)=>s+d.h,0).toFixed(2),lab=+(th*rate).toFixed(2);
   const lumpHrs=+lumpWks.reduce((s,w)=>s+(w.hours||0),0).toFixed(2),lumpLab=+(lumpHrs*rate).toFixed(2);
   const lumpMat=+lumpWks.reduce((s,w)=>s+(w.materials||0),0).toFixed(2);
@@ -616,17 +637,23 @@ function buildInvData(){
   if(!nav.invn)nav.invn=genInvn();const invn=nav.invn;
   const prepaidCredit=nav.prepaidCredit||{hours:0,amount:0};
   const amtDue=+Math.max(0,laborTotal+mat-prepaidCredit.amount).toFixed(2);
-  return{allDays,labDays,th,lab,lumpWks,lumpHrs,lumpLab,lumpMat,allR,dayMat,mat,laborTotal,tot,dr,invn,notesStr:notesArr.filter(Boolean).join("\n\n"),rate,cl,prepaidCredit,amtDue};
+  return{allDays,labDays,th,lab,lumpWks,lumpHrs,lumpLab,lumpMat,allR,dayMat,mat,laborTotal,tot,dr,invn,notesStr:notesArr.filter(Boolean).join("\n\n"),rate,cl,prepaidCredit,amtDue,fold,foldable};
 }
 
 function rInvoice(a){
-  const{allDays,labDays,th,lab,lumpWks,lumpHrs,lumpLab,lumpMat,allR,mat,laborTotal,tot,dr,invn,notesStr,rate,cl,prepaidCredit,amtDue}=buildInvData();
+  const{allDays,labDays,th,lab,lumpWks,lumpHrs,lumpLab,lumpMat,allR,mat,laborTotal,tot,dr,invn,notesStr,rate,cl,prepaidCredit,amtDue,fold,foldable}=buildInvData();
   let html='<div class="topbar"><button class="back" onclick="go(\'list\',{proj:nav.proj})">&#8249;</button>'
     +'<div style="flex:1;font-size:16px;font-weight:700">Invoice Preview</div>'
     +'<div style="display:flex;gap:6px"><button class="bsm" style="background:var(--amber);color:white" onclick="shareInvoice()">Share</button>'
     +'<button class="bsm" style="background:rgba(255,255,255,.2);color:var(--cream)" onclick="doPDF()">PDF</button>'
     +'<button class="bsm" style="background:rgba(255,255,255,.2);color:var(--cream)" onclick="doPrintPDF()">Print</button></div></div>'
-    +'<div style="padding:16px"><div style="background:white;border-radius:14px;border:1px solid var(--border);overflow:hidden">'
+    +'<div style="padding:16px">'
+    +(foldable?'<div class="card" style="margin-bottom:12px"><div style="padding:12px 16px;display:flex;align-items:center;gap:12px;cursor:pointer" onclick="toggleFold()">'
+      +'<div class="chk'+(nav.noFold?'':' on')+'">'+(nav.noFold?'':'<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="3.5" stroke-linecap="round"><polyline points="20 6 9 17 4 12"/></svg>')+'</div>'
+      +'<div style="flex:1;min-width:0"><div style="font-size:14px;font-weight:700;color:var(--ink)">Spread short days</div>'
+      +'<div style="font-size:12px;color:var(--slate);margin-top:2px;line-height:1.4">'+(nav.noFold?'Days of '+FOLD_MAX_H+'h or less are listed on their own.'
+        :fold.folded.map(f=>fd(f.date)+' ('+f.h+'h)').join(', ')+' spread across '+fold.into+' day'+(fold.into!==1?'s':'')+'. Total unchanged.')+'</div></div></div></div>':'')
+    +'<div style="background:white;border-radius:14px;border:1px solid var(--border);overflow:hidden">'
     +'<div style="background:var(--pine);padding:20px 22px"><div style="color:var(--cream);font-size:20px;font-weight:800;margin-bottom:6px">'+esc(ME.name)+'</div>'
     +'<div style="color:#9BBFA9;font-size:12px;line-height:1.9">'+esc(ME.line1)+'<br>'+esc(ME.phone)+'<br>Venmo: '+esc(ME.venmo)+' &middot; Zelle: '+esc(ME.zelle)+'</div></div>'
     +'<div style="padding:18px 22px">'
@@ -639,7 +666,7 @@ function rInvoice(a){
     +'<div style="font-size:13px">'+esc(dr)+'</div></div></div><div class="sep"></div>';
   if(labDays.length>0||lumpWks.length>0){
     html+='<div style="font-size:11px;font-weight:700;color:var(--slate);text-transform:uppercase;letter-spacing:.7px;margin-bottom:10px">Labor</div>';
-    labDays.forEach(d=>{html+='<div style="display:flex;justify-content:space-between;margin-bottom:6px;align-items:baseline"><div><span style="font-size:13px;font-weight:600">'+esc(fdl(d.date))+'</span><span style="font-size:12px;color:var(--slate);margin-left:8px">'+(d.timeIn||"")+'\u2013'+(d.timeOut||"")+' &middot; '+d.h+'h</span></div><span style="font-size:13px;font-weight:700;color:var(--pine);font-variant-numeric:tabular-nums">'+f$(d.h*rate)+'</span></div>';});
+    labDays.forEach(d=>{html+='<div style="display:flex;justify-content:space-between;margin-bottom:6px;align-items:baseline"><div><span style="font-size:13px;font-weight:600">'+esc(fdl(d.date))+'</span><span style="font-size:12px;color:var(--slate);margin-left:8px">'+(d.extra?'':(d.timeIn||"")+'\u2013'+(d.timeOut||"")+' &middot; ')+d.h+'h</span></div><span style="font-size:13px;font-weight:700;color:var(--pine);font-variant-numeric:tabular-nums">'+f$(d.h*rate)+'</span></div>';});
     lumpWks.forEach(w=>{html+='<div style="display:flex;justify-content:space-between;margin-bottom:6px;align-items:baseline"><div><span style="font-size:13px;font-weight:600">'+wkLabel(w.ws)+' (summary)</span><span style="font-size:12px;color:var(--slate);margin-left:8px">'+(w.hours||0)+'h'+(w.note?' &middot; '+esc(w.note):'')+'</span></div><span style="font-size:13px;font-weight:700;color:var(--pine);font-variant-numeric:tabular-nums">'+f$((w.hours||0)*rate)+'</span></div>';});
     html+='<div style="display:flex;justify-content:space-between;margin-top:8px;padding-top:8px;border-top:1px solid var(--border)"><span style="font-size:13px;color:var(--slate)">Labor Subtotal ('+(+(th+lumpHrs).toFixed(2))+'h @ '+f$(rate)+'/hr)</span><span style="font-size:14px;font-weight:700;color:var(--pine);font-variant-numeric:tabular-nums">'+f$(laborTotal)+'</span></div>';
   }
@@ -700,7 +727,7 @@ async function buildPDFDoc(light=false){
   y+=8;doc.setFont('helvetica','normal');doc.setDrawColor(216,208,196);doc.line(ml,y,pw-mr,y);y+=8;
   if(labDays.length>0||lumpWks.length>0){
     doc.setTextColor(90,100,114);doc.setFontSize(8);doc.setFont('helvetica','bold');doc.text('LABOR',ml,y);y+=7;
-    [...labDays.map(d=>({label:fdl(d.date),sub:(d.timeIn||'')+'\u2013'+(d.timeOut||'')+' \u00b7 '+d.h+'h',val:d.h*rate})),
+    [...labDays.map(d=>({label:fdl(d.date),sub:(d.extra?'':(d.timeIn||'')+'\u2013'+(d.timeOut||'')+' \u00b7 ')+d.h+'h',val:d.h*rate})),
      ...lumpWks.map(w=>({label:wkLabel(w.ws)+' (summary)',sub:(w.hours||0)+'h'+(w.note?' \u00b7 '+w.note:''),val:(w.hours||0)*rate}))
     ].forEach(row=>{chkPg(7);doc.setTextColor(26,26,26);doc.setFontSize(10);doc.setFont('helvetica','bold');doc.text(row.label,ml,y);doc.setFont('helvetica','normal');doc.setTextColor(90,100,114);doc.setFontSize(9);doc.text(row.sub,ml+55,y);doc.setTextColor(30,59,42);doc.setFontSize(10);doc.setFont('helvetica','bold');doc.text(f$(row.val),pw-mr,y,{align:'right'});y+=6;});
     chkPg(8);y+=2;doc.setDrawColor(216,208,196);doc.line(ml,y,pw-mr,y);y+=5;
