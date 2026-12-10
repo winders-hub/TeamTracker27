@@ -104,7 +104,7 @@ const EXP_CATS=["Tools & Equipment","Vehicle & Travel","Home Office","Materials 
 
 const uid=()=>Math.random().toString(36).slice(2,9);
 const tod=()=>new Date().toISOString().slice(0,10);
-const f$=(n)=>"$"+Number(n||0).toFixed(2);
+const f$=(n)=>{const v=Number(n||0);return(v<0?"-$":"$")+Math.abs(v).toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2});};
 const esc=(s)=>(s||"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
 function wkStart(d){const dt=new Date(d+"T12:00:00"),dy=dt.getDay();return new Date(new Date(d+"T12:00:00").setDate(dt.getDate()-dy+(dy===0?-6:1))).toISOString().slice(0,10);}
 function shiftWk(ws,n){const dt=new Date(ws+"T12:00:00");dt.setDate(dt.getDate()+n*7);return dt.toISOString().slice(0,10);}
@@ -172,6 +172,7 @@ function migrateToUser(u){
     const k=localStorage.key(i);
     if(!k)continue;
     if(k==='carp-sync-url'||k==='tt-user'||k.startsWith('carp-dennis-')||k.startsWith('carp-dan-')||k==='carp-geocache'||k==='carp-mi-cache')continue;
+    if(k.startsWith('carp-shared-'))continue;
     if(k.startsWith('carp-'))toCopy.push(k);
   }
   toCopy.forEach(ok=>{
@@ -232,6 +233,7 @@ function render(){
     case"add-exp":rAddExp(a);break;
     case"archived-clients":rArchivedClients(a);break;
     case"uninvoiced":rUninvoiced(a);break;
+    case"join-shared":rJoinShared(a);break;
   }
 }
 
@@ -259,12 +261,15 @@ function rClients(a){
   };
   a.innerHTML='<div class="topbar">'+dashBtn()
     +'<div style="flex:1"><div style="font-size:19px;font-weight:800">&#x1F528; Carpentry</div>'
-    +'<div style="font-size:11px;color:#9BBFA9;text-transform:uppercase;letter-spacing:.4px;margin-top:1px">Dennis Winders</div></div>'
+    +'<div style="font-size:11px;color:#9BBFA9;text-transform:uppercase;letter-spacing:.4px;margin-top:1px">'+esc(ME.name)+'</div></div>'
     +'<button class="bsm" style="background:var(--amber);color:white;font-size:22px;padding:3px 11px;font-weight:300" onclick="go(\'add-cl\',{ex:null})">+</button></div>'
     +'<div class="bp">'
     +'<button onclick="go(\'expenses\')" style="background:var(--paper);border:1.5px solid var(--border);border-radius:12px;padding:11px 16px;width:100%;text-align:left;cursor:pointer;display:flex;align-items:center;gap:10px;margin-bottom:14px;font-family:inherit">'
     +'<span style="font-size:18px">&#x1F9FE;</span><span style="font-size:14px;font-weight:700;color:var(--ink)">My Business Expenses</span>'
     +'<svg style="margin-left:auto" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--slate)" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg></button>'
+    +(syncUrl?'<button onclick="go(\'join-shared\')" style="background:var(--paper);border:1.5px solid var(--border);border-radius:12px;padding:11px 16px;width:100%;text-align:left;cursor:pointer;display:flex;align-items:center;gap:10px;margin:-6px 0 14px;font-family:inherit">'
+      +'<span style="font-size:18px">&#x1F91D;</span><span style="font-size:14px;font-weight:700;color:var(--ink)">Join a Shared Job</span>'
+      +'<svg style="margin-left:auto" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--slate)" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg></button>':'')
     +(ac.length===0&&arc.length===0?'<div class="empty"><div style="font-size:40px;margin-bottom:12px">&#x1F4C1;</div><div style="font-weight:700;margin-bottom:6px">No clients yet</div><div style="font-size:13px">Tap + to create your first client</div></div>':ac.map(cc).join(""))
     +(arc.length>0?'<button onclick="go(\'archived-clients\')" style="background:var(--paper);border:1.5px solid var(--border);border-radius:12px;padding:11px 16px;width:100%;text-align:left;cursor:pointer;display:flex;align-items:center;gap:10px;margin-top:4px;font-family:inherit"><span style="font-size:18px">&#x1F4E6;</span><span style="font-size:14px;font-weight:700;color:var(--ink)">Archived Clients</span><span style="font-size:12px;color:var(--slate);margin-left:2px">('+arc.length+')</span><svg style="margin-left:auto" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--slate)" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg></button>':"") 
     +'</div>';
@@ -321,12 +326,16 @@ function delCl(id){
 function rAddProj(a){
   const p=nav.ex?getProj(nav.ex):{};
   const cl=getCl(nav.cid||(p.clientId||""));
-  window._parc=p.archived||false;
+  window._parc=p.archived||false;window._pshr=!!p.sid;
   a.innerHTML='<div class="topbar"><button class="back" onclick="go(\'clients\')">&#8249;</button><div style="font-size:16px;font-weight:700">'+(p.id?"Edit Project":"New Project")+'</div></div>'
     +'<div class="bp"><div style="font-size:12px;color:var(--slate);margin-bottom:10px">Client: <strong>'+esc(cl.name||"")+'</strong></div>'
     +'<div class="card"><div class="cbody" style="display:flex;flex-direction:column;gap:14px">'
     +'<div><label class="lbl">Project Name</label><input class="inp" id="pn" type="text" value="'+esc(p.name||"")+'" placeholder="e.g. Kitchen Renovation"></div>'
     +'<div><label class="lbl">Hourly Rate ($)</label><input class="inp" id="pr" type="number" inputmode="decimal" value="'+(p.rate||cl.rate||45)+'"></div>'
+    +'<div><label class="lbl">Estimate ($) <span style="font-size:11px;color:var(--slate);font-weight:400">\u2014 optional, labor + materials</span></label><input class="inp" id="pest" type="number" inputmode="decimal" placeholder="0" value="'+(p.estimate||'')+'"></div>'
+    +'<div style="display:flex;align-items:center;gap:12px;cursor:pointer" onclick="window._pshr=!window._pshr;const c=document.getElementById(\'shr-chk\');c.className=\'chk\'+(window._pshr?\' on\':\'\');c.innerHTML=window._pshr?\'&#x2713;\':\'\'">'
+      +'<div id="shr-chk" class="chk'+(p.sid?' on':'')+'" style="color:white;font-size:13px;font-weight:800">'+(p.sid?'&#x2713;':'')+'</div>'
+      +'<div><div style="font-size:14px;color:var(--ink);font-weight:600">Shared with '+esc(USER_INFO[OTHER(CURRENT_USER)].label)+'</div><div style="font-size:12px;color:var(--slate);margin-top:1px">Combines both of your hours and materials in the job total</div></div></div>'
     +'<div><label class="lbl">Prepaid Hours <span style="font-size:11px;color:var(--slate);font-weight:400">— if client paid in advance</span></label><input class="inp" id="pph" type="number" inputmode="decimal" placeholder="0" value="'+(p.prepaidHours||'')+'"></div>'
     +(p.id?'<div style="display:flex;align-items:center;justify-content:space-between;padding:10px 0;border-top:1px solid var(--border)"><div><div style="font-size:14px;color:var(--ink)">Archived</div><div style="font-size:12px;color:var(--slate);margin-top:2px">Hidden from client list</div></div>'
       +'<button id="arc-btn" onclick="window._parc=!window._parc;document.getElementById(\'arc-btn\').style.background=window._parc?\'var(--amber)\':\'#ccc\';document.getElementById(\'arc-knob\').style.left=window._parc?\'22px\':\'3px\'" style="position:relative;width:46px;height:28px;border-radius:14px;border:none;cursor:pointer;background:'+(window._parc?'var(--amber)':'#ccc')+';transition:background .2s;flex-shrink:0;padding:0"><span id="arc-knob" style="position:absolute;top:4px;left:'+(window._parc?'22px':'3px')+';width:20px;height:20px;background:white;border-radius:50%;transition:left .2s;display:block"></span></button></div>':"")
@@ -334,15 +343,21 @@ function rAddProj(a){
     +(p.id?'<button class="bsm" style="background:var(--errlt);color:var(--err);width:100%;padding:12px" onclick="delProj(\''+p.id+'\')">Delete Project</button>':"")
     +'</div></div></div>';
 }
-function saveProj(eid,cid){
+async function saveProj(eid,cid){
   const name=document.getElementById("pn").value.trim();
   if(!name){toast("Enter a project name");return;}
   const rate=parseFloat(document.getElementById("pr").value)||45;
   const prepaidHours=parseFloat(document.getElementById("pph").value)||0;
+  const estimate=parseFloat(document.getElementById("pest").value)||0;
   const archived=eid?(window._parc||false):false;
-  if(eid){projects=projects.map(p=>p.id===eid?{...p,name,rate,prepaidHours,archived}:p);}
-  else{projects.push({id:uid(),clientId:cid,name,rate,prepaidHours,archived:false,createdAt:tod(),lastOpened:null});}
-  ss(K.proj,projects);go("clients");
+  const old=eid?getProj(eid):{};
+  const sid=window._pshr?(old.sid||uid()+uid()):undefined;
+  let saved;
+  if(eid){projects=projects.map(p=>{if(p.id!==eid)return p;const n={...p,name,rate,prepaidHours,archived,estimate};if(sid)n.sid=sid;else delete n.sid;saved=n;return n;});}
+  else{saved={id:uid(),clientId:cid,name,rate,prepaidHours,archived:false,createdAt:tod(),lastOpened:null,estimate};if(sid)saved.sid=sid;projects.push(saved);}
+  ss(K.proj,projects);
+  if(sid){toast('Sharing\u2026');if(!await registerShared(saved))toast('Saved, but couldn\u2019t reach Sheets to share \u2014 save again when online');else toast('Shared with '+USER_INFO[OTHER(CURRENT_USER)].label);}
+  go("clients");
 }
 function delProj(id){
   if(!confirm("Delete this project and all its data?"))return;
@@ -490,6 +505,114 @@ function rWeek(a){
 }
 function cwk(n){const nw=shiftWk(nav.ws,n);wd=sg(K.wk(nav.proj.id,nw),{days:{},notes:""});go("week",{proj:nav.proj,ws:nw});}
 
+// ── Shared jobs + job totals ────────────────────────────────────────────────
+// A shared job is one project that exists in both users' data with the same
+// sid. The registry of shared jobs lives in the sheet under carp-shared-jobs
+// (must start with "carp-" or the sync script ignores it).
+const SHARED_KEY='carp-shared-jobs';
+const OTHER=u=>u==='dennis'?'dan':'dennis';
+const UPFX=u=>u==='dennis'?'carp-dennis-':'carp-dan-';
+const PJ=s=>{try{return JSON.parse(s);}catch{return null;}};
+let _sheetCache=null,_sheetAt=0;
+async function sheetAll(force){
+  if(!syncUrl)return null;
+  if(!force&&_sheetCache&&Date.now()-_sheetAt<60000)return _sheetCache;
+  try{
+    const ctrl=new AbortController(),t=setTimeout(()=>ctrl.abort(),15000);
+    const r=await fetch(syncUrl+'?action=getAll',{redirect:'follow',signal:ctrl.signal});clearTimeout(t);
+    const d=await r.json();if(d.ok&&d.data){_sheetCache=d.data;_sheetAt=Date.now();return d.data;}
+  }catch(e){console.log('sheetAll:',e);}
+  return null;
+}
+const localKeys=()=>{const a=[];for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(k)a.push(k);}return a;};
+function sumJob(keys,getRaw,pfx,pid,rate){
+  const wp=pfx+'w-'+pid+'__';let h=0,m=0;
+  keys.forEach(k=>{
+    if(!k.startsWith(wp)||!/__\d{4}-\d{2}-\d{2}$/.test(k))return;
+    const w=PJ(getRaw(k));if(!w)return;
+    if(w.lumpSum&&(w.lumpSum.hours>0||w.lumpSum.materials>0)){h+=+(w.lumpSum.hours||0);m+=+(w.lumpSum.materials||0);return;}
+    Object.values(w.days||{}).forEach(d=>{if(!d)return;h+=hrs(d.timeIn,d.timeOut);(d.receipts||[]).forEach(r=>{if(r)m+=parseFloat(r.amount||0)||0;});});
+  });
+  h=+h.toFixed(2);return{h,lab:+(h*rate).toFixed(2),mat:+m.toFixed(2)};
+}
+async function fillJobCard(){
+  const p=getProj(nav.proj.id);if(!p.id)return;
+  const mine={who:ME.label,...sumJob(localKeys(),k=>localStorage.getItem(k),UPFX(CURRENT_USER),p.id,p.rate||45)};
+  let est=+p.estimate||0;
+  if(!p.sid&&!est)return;
+  const draw=(parts,note)=>{
+    const el=document.getElementById('jobtot');if(!el||nav.screen!=='list'||nav.proj.id!==p.id)return;
+    el.innerHTML=jobCardHTML(p,parts,est,note);
+  };
+  if(!p.sid){draw([mine],'');return;}
+  const other=OTHER(CURRENT_USER),oname=USER_INFO[other].label;
+  draw([mine],'Loading '+oname+'’s numbers…');
+  const d=await sheetAll();
+  if(!d){draw([mine],'Couldn’t reach Sheets — showing your numbers only');return;}
+  const e=(PJ(d[SHARED_KEY])||[]).find(x=>x.sid===p.sid);if(e&&+e.estimate)est=+e.estimate;
+  const op=UPFX(other),oproj=(PJ(d[op+'proj'])||[]).find(x=>x.sid===p.sid);
+  if(!oproj){draw([mine],oname+' hasn’t joined this job yet');return;}
+  draw([mine,{who:oname,...sumJob(Object.keys(d),k=>d[k],op,oproj.id,oproj.rate||45)}],'');
+}
+function jobCardHTML(p,parts,est,note){
+  const lab=+parts.reduce((s,x)=>s+x.lab,0).toFixed(2),mat=+parts.reduce((s,x)=>s+x.mat,0).toFixed(2);
+  const h=+parts.reduce((s,x)=>s+x.h,0).toFixed(2),tot=+(lab+mat).toFixed(2);
+  const base=est>0?Math.max(est,tot):(tot||1);
+  const pl=lab/base*100,pm=mat/base*100,over=est>0&&tot>est;
+  const lbl='font-size:11px;font-weight:700;color:var(--slate);text-transform:uppercase;letter-spacing:.7px';
+  let html='<div class="card" style="margin-bottom:12px"><div class="cbody">'
+    +'<div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px"><div style="'+lbl+'">'+(p.sid?'Shared job total':'Job total')+'</div>'
+    +(est>0?'<div style="font-size:12px;font-weight:700;color:'+(over?'var(--err)':'var(--pine)')+'">'+Math.round(tot/est*100)+'% of '+f$(est)+' estimate</div>':'')+'</div>'
+    +'<div style="font-size:28px;font-weight:800;color:var(--ink);margin-top:4px;font-variant-numeric:tabular-nums">'+f$(tot)+'</div>'
+    +'<div style="display:flex;height:14px;border-radius:7px;overflow:hidden;background:rgba(0,0,0,.08);margin:10px 0">'
+    +'<div style="width:'+pl+'%;background:var(--pine)"></div>'
+    +'<div style="width:'+pm+'%;background:var(--amber);'+(pl>0&&pm>0?'border-left:2px solid var(--paper)':'')+'"></div></div>'
+    +'<div style="display:flex;gap:18px;flex-wrap:wrap">'
+    +'<div><div style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--slate)"><span style="width:10px;height:10px;border-radius:3px;background:var(--pine);display:inline-block"></span>Labor</div>'
+    +'<div style="font-size:16px;font-weight:800;color:var(--pine);font-variant-numeric:tabular-nums">'+f$(lab)+'</div><div style="font-size:11px;color:var(--slate)">'+h+'h</div></div>'
+    +'<div><div style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--slate)"><span style="width:10px;height:10px;border-radius:3px;background:var(--amber);display:inline-block"></span>Materials</div>'
+    +'<div style="font-size:16px;font-weight:800;color:var(--amber);font-variant-numeric:tabular-nums">'+f$(mat)+'</div></div>'
+    +(est>0?'<div style="margin-left:auto;text-align:right"><div style="font-size:12px;color:var(--slate)">'+(over?'Over by':'Remaining')+'</div>'
+      +'<div style="font-size:16px;font-weight:800;color:'+(over?'var(--err)':'var(--ink)')+';font-variant-numeric:tabular-nums">'+f$(Math.abs(est-tot))+'</div></div>':'')
+    +'</div>';
+  if(p.sid&&parts.length>1){
+    html+='<div style="border-top:1px solid var(--border);margin-top:12px;padding-top:8px">';
+    parts.forEach(x=>{html+='<div style="display:flex;justify-content:space-between;font-size:12px;color:var(--slate);padding:3px 0"><span style="font-weight:700;color:var(--ink)">'+esc(x.who)+'</span>'
+      +'<span style="font-variant-numeric:tabular-nums">'+x.h+'h &middot; '+f$(x.lab)+' labor &middot; '+f$(x.mat)+' materials</span></div>';});
+    html+='</div>';
+  }
+  if(note)html+='<div style="font-size:12px;color:var(--slate);margin-top:10px;font-style:italic">'+esc(note)+'</div>';
+  return html+'</div></div>';
+}
+async function registerShared(p){
+  const d=await sheetAll(true);if(!d)return false;
+  const cl=getCl(p.clientId),reg=PJ(d[SHARED_KEY])||[];
+  const i=reg.findIndex(x=>x.sid===p.sid);
+  const entry={...(i>=0?reg[i]:{owner:CURRENT_USER}),sid:p.sid,name:p.name,client:cl.name||'',address:cl.address||'',estimate:+p.estimate||0};
+  if(i>=0)reg[i]=entry;else reg.push(entry);
+  ss(SHARED_KEY,reg);_sheetCache=null;return true;
+}
+async function rJoinShared(a){
+  a.innerHTML='<div class="topbar"><button class="back" onclick="go(\'clients\')">&#8249;</button><div style="flex:1;font-size:16px;font-weight:700">Join a Shared Job</div></div>'
+    +'<div class="bp" id="js-body"><div class="empty" style="padding:40px 20px">Loading…</div></div>';
+  const d=await sheetAll(true),el=document.getElementById('js-body');if(!el||nav.screen!=='join-shared')return;
+  if(!d){el.innerHTML='<div class="empty" style="padding:40px 20px">Couldn’t reach Sheets — check your connection.</div>';return;}
+  const reg=(PJ(d[SHARED_KEY])||[]).filter(e=>e.owner!==CURRENT_USER&&!projects.some(p=>p.sid===e.sid));
+  window._jsReg=reg;
+  if(!reg.length){el.innerHTML='<div class="empty" style="padding:40px 20px"><div style="font-weight:700;margin-bottom:6px">Nothing to join</div><div style="font-size:13px">When '+esc(USER_INFO[OTHER(CURRENT_USER)].label)+' shares a job, it shows up here.</div></div>';return;}
+  el.innerHTML='<div style="font-size:13px;color:var(--slate);margin-bottom:12px;line-height:1.5">Joining adds the job to your list. Your hours and receipts stay yours; the job total combines both of you.</div><div class="card">'
+    +reg.map((e,i)=>'<div class="vrow" onclick="joinShared('+i+')"><div style="flex:1;min-width:0"><div style="font-size:14px;font-weight:700;color:var(--ink)">'+esc(e.client)+' &mdash; '+esc(e.name)+'</div>'
+      +'<div style="font-size:12px;color:var(--slate);margin-top:2px">Shared by '+esc((USER_INFO[e.owner]||{}).label||e.owner)+(e.estimate?' &middot; '+f$(e.estimate)+' estimate':'')+'</div></div>'
+      +'<span style="color:var(--pine);font-size:13px;font-weight:700">Join</span></div>').join('')+'</div>';
+}
+function joinShared(i){
+  const e=(window._jsReg||[])[i];if(!e)return;
+  let cl=clients.find(c=>(c.name||'').trim().toLowerCase()===(e.client||'').trim().toLowerCase());
+  if(!cl){cl={id:uid(),name:e.client||e.name,address:e.address||'',rate:45};clients.push(cl);ss(K.cl,clients);}
+  projects.push({id:uid(),clientId:cl.id,name:e.name,rate:cl.rate||45,prepaidHours:0,archived:false,createdAt:tod(),lastOpened:null,sid:e.sid,estimate:+e.estimate||0});
+  ss(K.proj,projects);toast('Joined '+e.name);go('clients');
+}
+
 function rList(a){
   selWks=new Set();
   const keys=wkKeys(nav.proj.id);
@@ -515,6 +638,7 @@ function rList(a){
       +'<div style="background:rgba(0,0,0,.08);border-radius:4px;height:6px;margin-top:8px;overflow:hidden"><div style="background:var(--green);height:6px;border-radius:4px;width:'+pct+'%"></div></div>'
       +'</div>';
   }
+  html+='<div id="jobtot"></div>';
   if(wks.length===0)html+='<div class="empty"><div style="font-size:32px;margin-bottom:10px">&#x1F4CB;</div><div>No weeks logged yet</div></div>';
   else wks.forEach(({ws,data})=>{
     let h=0,m=0;
@@ -537,6 +661,7 @@ function rList(a){
   });
   html+='</div><div class="stickybot" id="ibar" style="display:none"><button class="btnp" onclick="genInv()">Generate Invoice (<span id="scount">0</span> weeks)</button></div>';
   a.innerHTML=html;
+  fillJobCard();
 }
 function togWk(ws){
   selWks.has(ws)?selWks.delete(ws):selWks.add(ws);
@@ -1753,7 +1878,7 @@ function mergePlan(remoteData,user,localGet,localKeys){
   const skip=k=>k.includes('img-')||k==='tt-user'||k===pfx+'last'||k===pfx+'ytd-open';
   const rem={};
   if(user==='dennis')Object.entries(remoteData).forEach(([k,v])=>{
-    if(!k.startsWith('carp-')||k.startsWith('carp-dennis-')||k.startsWith('carp-dan-')||LEGACY_SKIP.includes(k))return;
+    if(!k.startsWith('carp-')||k.startsWith('carp-dennis-')||k.startsWith('carp-dan-')||k.startsWith('carp-shared-')||LEGACY_SKIP.includes(k))return;
     const nk=pfx+k.slice(5);if(skip(nk))return;
     rem[nk]=nk in rem?mergeVal(nk,rem[nk],P(v)):P(v);
   });
