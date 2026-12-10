@@ -761,7 +761,8 @@ function ovhForInvoice(invn,laborH){
   const open=ovhBalance(invn).open,cap=Math.floor(laborH*OVH_CAP*4)/4;
   return{h:Math.floor(Math.min(open,cap)*4)/4,open,cap};
 }
-function toggleOvh(){nav.noOvh=!nav.noOvh;render();}
+function toggleOvh(){nav.ovhOn=!nav.ovhOn;render();}
+function setOvhH(v){const n=parseFloat(v);nav.ovhManual=isNaN(n)?null:Math.max(0,n);render();}
 function recordOvhAbs(){
   const x=buildInvData(),list=getOvhAbs().filter(a=>a.id!==x.invn);
   if(x.ovhH>0)list.push({id:x.invn,h:x.ovhH,pid:nav.proj.id,client:x.cl.name||'',project:nav.proj.name||'',date:tod()});
@@ -786,7 +787,7 @@ function rOverhead(a){
     +'<div class="dash-stat" style="margin-bottom:14px;border-color:'+(b.open>0?'var(--amber)':'var(--border)')+'"><div style="'+lbl+';margin-bottom:8px">Unabsorbed</div>'
     +'<div class="dash-num" style="color:'+(b.open>0?'var(--amber)':'var(--pine)')+'">'+b.open+'h</div>'
     +'<div class="dash-sub">'+b.logged+'h logged &middot; '+b.absorbed+'h recovered on invoices</div>'
-    +'<div style="font-size:12px;color:var(--slate);margin-top:8px;line-height:1.5">Each invoice recovers up to '+(OVH_CAP*100)+'% of its labor hours spread across its labor days, with no separate line.</div></div>'
+    +'<div style="font-size:12px;color:var(--slate);margin-top:8px;line-height:1.5">Add it to an invoice from the invoice preview. It\u2019s spread across that invoice\u2019s labor days, with no separate line; the suggested amount is '+(OVH_CAP*100)+'% of the invoice\u2019s labor hours.</div></div>'
     +'<div style="'+lbl+';margin:4px 0 8px">Log time</div><div class="card"><div class="cbody" style="display:flex;flex-direction:column;gap:10px">'
     +'<div style="display:flex;gap:8px"><div style="flex:1"><label class="lbl">Date</label><input class="inp" id="ov-date" type="date" value="'+tod()+'"></div>'
     +'<div style="width:96px"><label class="lbl">Hours</label><input class="inp" id="ov-h" type="number" inputmode="decimal" step="0.25" placeholder="1.5"></div></div>'
@@ -833,7 +834,9 @@ function buildInvData(){
   const allDates=[...allDays.map(d=>d.date),...lumpWks.map(w=>w.ws)].sort();
   const dr=allDates.length===0?"":allDates.length===1?fd(allDates[0]):fd(allDates[0])+" \u2013 "+fd(allDates[allDates.length-1]);
   if(!nav.invn)nav.invn=genInvn();const invn=nav.invn;
-  const ovhOpt=ovhForInvoice(invn,labDays.length?th+lumpHrs:0),ovhH=nav.noOvh?0:ovhOpt.h,ovhAmt=+(ovhH*rate).toFixed(2);
+  const ovhOpt=ovhForInvoice(invn,labDays.length?th+lumpHrs:0);
+  // Opt-in per invoice; amount defaults to the suggestion (10% cap) and can be set by hand, up to the unabsorbed balance
+  const ovhH=(!nav.ovhOn||!labDays.length)?0:Math.floor(Math.min(ovhOpt.open,nav.ovhManual!=null?nav.ovhManual:ovhOpt.h)*4)/4,ovhAmt=+(ovhH*rate).toFixed(2);
   if(ovhH>0)labDays=spreadMinutes(labDays,Math.round(ovhH*60)); // overhead feathered into the day lines
   const laborAll=+(laborTotal+ovhAmt).toFixed(2);
   const prepaidCredit=nav.prepaidCredit||{hours:0,amount:0};
@@ -854,10 +857,14 @@ function rInvoice(a){
       +'<div style="flex:1;min-width:0"><div style="font-size:14px;font-weight:700;color:var(--ink)">Spread short days</div>'
       +'<div style="font-size:12px;color:var(--slate);margin-top:2px;line-height:1.4">'+(nav.noFold?'Days of '+FOLD_MAX_H+'h or less are listed on their own.'
         :fold.folded.map(f=>fd(f.date)+' ('+f.h+'h)').join(', ')+' spread across '+fold.into+' day'+(fold.into!==1?'s':'')+'. Total unchanged.')+'</div></div></div></div>':'')
-    +(ovhOpt.open>0&&(labDays.length>0||lumpWks.length>0)?'<div class="card" style="margin-bottom:12px"><div style="padding:12px 16px;display:flex;align-items:center;gap:12px;cursor:pointer" onclick="toggleOvh()">'
-      +'<div class="chk'+(nav.noOvh?'':' on')+'">'+(nav.noOvh?'':'<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="3.5" stroke-linecap="round"><polyline points="20 6 9 17 4 12"/></svg>')+'</div>'
-      +'<div style="flex:1;min-width:0"><div style="font-size:14px;font-weight:700;color:var(--ink)">Include overhead</div>'
-      +'<div style="font-size:12px;color:var(--slate);margin-top:2px;line-height:1.4">'+(ovhOpt.h>0?ovhOpt.h+'h spread across the labor days (max '+(OVH_CAP*100)+'% of labor) &middot; ':'Invoice too small to add any &middot; ')+ovhOpt.open+'h unabsorbed</div></div></div></div>':'')
+    +(ovhOpt.open>0&&labDays.length>0?'<div class="card" style="margin-bottom:12px"><div style="padding:12px 16px;display:flex;align-items:center;gap:12px;cursor:pointer" onclick="toggleOvh()">'
+      +'<div class="chk'+(nav.ovhOn?' on':'')+'">'+(nav.ovhOn?'<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="3.5" stroke-linecap="round"><polyline points="20 6 9 17 4 12"/></svg>':'')+'</div>'
+      +'<div style="flex:1;min-width:0"><div style="font-size:14px;font-weight:700;color:var(--ink)">Add overhead time</div>'
+      +'<div style="font-size:12px;color:var(--slate);margin-top:2px;line-height:1.4">'+ovhOpt.open+'h unabsorbed'+(nav.ovhOn?' &middot; spread across the labor days':'')+'</div></div></div>'
+      +(nav.ovhOn?'<div style="padding:0 16px 12px 50px;display:flex;align-items:center;gap:10px">'
+        +'<input class="rinp" style="width:84px;text-align:center" type="number" inputmode="decimal" step="0.25" min="0" max="'+ovhOpt.open+'" value="'+ovhH+'" onchange="setOvhH(this.value)">'
+        +'<span style="font-size:12px;color:var(--slate);line-height:1.4">hours &middot; '+f$(ovhAmt)+'<br>Suggested '+ovhOpt.h+'h ('+(OVH_CAP*100)+'% of labor)'+(nav.ovhManual!=null&&nav.ovhManual!==ovhOpt.h?' &middot; <span style="text-decoration:underline;cursor:pointer" onclick="nav.ovhManual=null;render()">use</span>':'')+'</span></div>':'')
+      +'</div>':'')
     +'<div style="background:white;border-radius:14px;border:1px solid var(--border);overflow:hidden">'
     +'<div style="background:var(--pine);padding:20px 22px"><div style="color:var(--cream);font-size:20px;font-weight:800;margin-bottom:6px">'+esc(ME.name)+'</div>'
     +'<div style="color:#9BBFA9;font-size:12px;line-height:1.9">'+esc(ME.line1)+'<br>'+esc(ME.phone)+'<br>Venmo: '+esc(ME.venmo)+' &middot; Zelle: '+esc(ME.zelle)+'</div></div>'
