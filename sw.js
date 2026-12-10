@@ -1,4 +1,4 @@
-const CACHE="tt27-v1";
+const CACHE="tt27-v2";
 const APP_URL="/TeamTracker27/index.html";
 const ASSETS=[
   APP_URL,
@@ -27,8 +27,8 @@ self.addEventListener("fetch",e=>{
     );
     return;
   }
-  // Cache-first for CDN assets (jsPDF etc.)
-  if(url.origin!==location.origin){
+  // Cache-first for CDN assets (jsPDF) only — never cache API calls (Nominatim, OSRM, sync)
+  if(url.hostname==="cdnjs.cloudflare.com"){
     e.respondWith(
       caches.match(e.request).then(r=>r||fetch(e.request).then(fr=>{
         const clone=fr.clone();
@@ -38,6 +38,7 @@ self.addEventListener("fetch",e=>{
     );
     return;
   }
+  if(url.origin!==location.origin)return;
   // Everything else: network with cache fallback
   e.respondWith(
     fetch(e.request).catch(()=>caches.match(e.request))

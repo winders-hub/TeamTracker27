@@ -54,6 +54,13 @@ html{background:#1E3B2A}
 .imodal{position:fixed;inset:0;background:rgba(0,0,0,.9);z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px}
 .imodal img{max-width:100%;max-height:90vh;border-radius:10px;object-fit:contain}
 .imodalx{position:absolute;top:20px;right:20px;color:white;font-size:30px;cursor:pointer;line-height:1}
+.vsheet-bg{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:9000;display:flex;align-items:flex-end;justify-content:center}
+.vsheet{background:var(--cream);width:100%;max-width:480px;max-height:88vh;border-radius:18px 18px 0 0;display:flex;flex-direction:column;overflow:hidden;padding-bottom:env(safe-area-inset-bottom)}
+.vsheet-h{padding:14px 16px 10px;display:flex;align-items:center;gap:10px;border-bottom:1px solid var(--border);background:var(--paper)}
+.vsheet-b{padding:12px 16px 24px;overflow-y:auto;-webkit-overflow-scrolling:touch}
+.vrow{padding:11px 14px;display:flex;align-items:center;gap:10px;cursor:pointer;border-top:1px solid var(--border)}
+.vrow:first-child{border-top:none}
+.vpick{flex:1;min-width:0;text-align:left;padding:8px 9px;border-radius:9px;border:1.5px solid var(--border);background:var(--white);font-size:14px;color:var(--ink);font-family:inherit;cursor:pointer;display:flex;align-items:center;gap:6px;overflow:hidden}
 .empty{text-align:center;padding:60px 20px;color:var(--slate)}
 .sep{height:1px;background:var(--border);margin:14px 0}
 .notes-area{width:100%;padding:10px 12px;border-radius:10px;border:1.5px solid var(--border);background:var(--white);font-size:14px;color:var(--ink);outline:none;font-family:inherit;resize:vertical;min-height:80px;line-height:1.5}
@@ -122,9 +129,9 @@ function mkK(u){
   const p=u==='dennis'?'carp-dennis-':'carp-dan-';
   return{cl:p+"cl",proj:p+"proj",wk:(pid,ws)=>p+"w-"+pid+"__"+ws,wkPfx:(pid)=>p+"w-"+pid+"__",
     img:(i)=>p+"img-"+i,invd:(pid)=>p+"invd-"+pid,last:p+"last",ytd:p+"ytd-open",
-    crd:p+"crd",exp:p+"exp",vnd:p+"vnd",gc:"carp-geocache",mc:"carp-mi-cache",vg:p+"vnd-geo",manmi:p+"man-mi"};
+    crd:p+"crd",exp:p+"exp",vnd:p+"vnd",gc:"carp-geocache",mc:"carp-mi-cache",vg:p+"vnd-geo",vendors:p+"vendors",manmi:p+"man-mi"};
 }
-let K=CURRENT_USER?mkK(CURRENT_USER):{wk:()=>"",wkPfx:()=>"",img:()=>"",invd:()=>"",cl:"",proj:"",last:"",ytd:"",crd:"",exp:"",vnd:"",gc:"carp-geocache",mc:"carp-mi-cache",vg:"",manmi:""};
+let K=CURRENT_USER?mkK(CURRENT_USER):{wk:()=>"",wkPfx:()=>"",img:()=>"",invd:()=>"",cl:"",proj:"",last:"",ytd:"",crd:"",exp:"",vnd:"",gc:"carp-geocache",mc:"carp-mi-cache",vg:"",vendors:"",manmi:""};
 
 function setUser(u){CURRENT_USER=u;localStorage.setItem('tt-user',u);K=mkK(u);}
 
@@ -220,7 +227,6 @@ function render(){
     case"expenses":rExpenses(a);break;
     case"mileage-detail":rMileageDetail(a);break;
     case"vendor-addresses":rVendorAddresses(a);break;
-    case"vendor-addr-search":rVendorAddrSearch(a);break;
     case"add-exp":rAddExp(a);break;
     case"archived-clients":rArchivedClients(a);break;
     case"uninvoiced":rUninvoiced(a);break;
@@ -353,18 +359,6 @@ function persist(){
 function utIn(d,v){gday(d).timeIn=v;persist();rHrs(d);rSum();if(v)lookupDayMiles(d);}
 function utOut(d,v){gday(d).timeOut=v;persist();rHrs(d);rSum();}
 function rHrs(d){const el=document.getElementById("h-"+d);if(el){const x=wd.days[d]||{};const h=hrs(x.timeIn,x.timeOut);el.textContent=h>0?h+"h":"";}};
-let vndLookT=null;
-function uVend(d,i,v){
-  const day=gday(d);if(day.receipts[i])day.receipts[i].vendor=v;persist();
-  if(v&&v.trim().length>=2){
-    const vt=v.trim(),list=sg(K.vnd,[])||[];
-    const idx=list.findIndex(x=>x.toLowerCase()===vt.toLowerCase());
-    if(idx>=0)list.splice(idx,1);
-    list.unshift(vt);ss(K.vnd,list.slice(0,60));
-  }
-  clearTimeout(vndLookT);
-  if(v&&v.trim().length>=3)vndLookT=setTimeout(()=>lookupRecMiles(d,i),1600);
-}
 function uAmt(d,i,v){const day=gday(d);if(day.receipts[i])day.receipts[i].amount=v;persist();rSum();}
 function uNotes(v){wd.notes=v;persist();}
 function uAcct(d,i){const day=gday(d);if(day.receipts[i]){day.receipts[i].account=day.receipts[i].account==="lumber"?"family":"lumber";persist();rRecs(d);}}
@@ -380,28 +374,17 @@ function delR(d,i){
   day.receipts.splice(i,1);persist();rRecs(d);rSum();
 }
 function rRecs(d){const el=document.getElementById("recs-"+d);if(el)el.innerHTML=recsHTML(d,(wd.days[d]||{}).receipts||[]);}
-function toggleVndPick(recId){
-  const el=document.getElementById('vp-'+recId);
-  if(el)el.style.display=el.style.display==='none'?'flex':'none';
-}
-function fillVendor(d,i,v){
-  const day=gday(d);if(day.receipts[i]){day.receipts[i].vendor=v;persist();}
-  rRecs(d);
-  clearTimeout(vndLookT);vndLookT=setTimeout(()=>lookupRecMiles(d,i),100);
-}
 function recsHTML(d,recs){
-  const vList=sg(K.vnd,[])||[];
+  const vm={};getVendors().forEach(v=>vm[v.id]=v);
   return recs.map((r,i)=>{
-    const lbr=r.account==="lumber";
+    const lbr=r.account==="lumber",v=r.vendorId?vm[r.vendorId]:null;
+    const vbtn=v?'<span style="font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+esc(v.name)+'</span><span style="color:var(--slate);font-size:12px;white-space:nowrap">'+esc(v.town)+'</span>'
+      :r.vendor?'<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+esc(r.vendor)+'</span><span style="color:var(--amber);font-size:11px;font-weight:700;white-space:nowrap;margin-left:auto">LINK</span>'
+      :'<span style="color:var(--slate)">Choose vendor\u2026</span>';
     return '<div style="padding:0 14px 10px 18px">'
       +'<div style="display:flex;gap:6px;margin-bottom:6px"><div class="raccent"></div>'
-      +'<input class="rinp" style="flex:1" placeholder="Vendor name" list="vnd-list" value="'+esc(r.vendor||"")+'" oninput="uVend(\''+d+'\','+i+',this.value)">'
-      +(vList.length>0?'<button class="bsm" style="background:var(--amberlt);color:var(--amber);padding:6px 10px;font-size:15px" onclick="toggleVndPick(\''+r.id+'\')" title="Recent vendors">&#x2630;</button>':"")
+      +'<button class="vpick" onclick="openVendorSheet({type:\'rec\',d:\''+d+'\',i:'+i+'})">'+vbtn+'</button>'
       +'</div>'
-      +(vList.length>0?'<div id="vp-'+r.id+'" style="display:none;flex-wrap:wrap;gap:5px;padding:0 0 8px 9px">'
-        +vList.slice(0,12).map(v=>'<button class="bsm" style="background:var(--paper);border:1px solid var(--border);color:var(--ink);font-size:12px;padding:4px 10px" onclick="fillVendor(\''+d+'\','+i+',\''+esc(v)+'\')">'+esc(v)+'</button>').join('')
-        +'</div>'
-      :"")
       +'<div style="display:flex;gap:6px;padding-left:9px">'
       +'<input class="rinp" style="flex:1" type="number" inputmode="decimal" placeholder="$0.00" value="'+esc(String(r.amount||""))+'" oninput="uAmt(\''+d+'\','+i+',this.value)">'
       +(r.imgKey&&sgr(r.imgKey)?'<img class="rthumb" src="'+sgr(r.imgKey)+'" onclick="showImg(\''+r.imgKey+'\')" alt="">':'<button class="bsm" style="background:var(--amberlt);color:var(--amber);padding:8px 12px;font-size:15px" onclick="pickImg(\''+d+'\','+i+')">&#x1F4F7;</button>')
@@ -493,9 +476,6 @@ function rWeek(a){
   html+='<div class="card"><div style="padding:10px 16px 4px;font-size:11px;font-weight:700;color:var(--slate);text-transform:uppercase;letter-spacing:.7px">Week Notes</div>'
     +'<div class="cbody" style="padding-top:8px"><textarea class="notes-area" placeholder="Notes about work done, materials, next steps..." oninput="uNotes(this.value)">'+esc(wd.notes||"")+'</textarea></div></div>';
   html+=sumHTML()+'</div>';
-  // Vendor autocomplete datalist — shared by all receipt inputs on this page
-  const vndList=sg(K.vnd,[])||[];
-  html+='<datalist id="vnd-list">'+vndList.map(v=>'<option value="'+esc(v)+'">').join('')+'</datalist>';
   a.innerHTML=html;
   setTimeout(()=>{
     wkDays(nav.ws).forEach(date=>{
@@ -985,7 +965,7 @@ function rMileageDetail(a){
       Object.entries(data.days||{}).forEach(([date,day])=>{
         if(date<ytdStart)return;
         if(day.timeIn&&day.miles)clientDays.push({projName:p.name,clientName:cl.name||'',projId:p.id,date,miles:day.miles});
-        (day.receipts||[]).forEach(r=>{if(r.miles&&r.miles>0)vendorRuns.push({vendor:r.vendor||'Receipt',date,miles:r.miles});});
+        (day.receipts||[]).forEach(r=>{if(r.miles&&r.miles>0)vendorRuns.push({vendor:r.vendor||'Receipt',vid:r.vendorId,date,miles:r.miles});});
       });
     });
   });
@@ -1003,8 +983,8 @@ function rMileageDetail(a){
   // Group vendor runs by vendor name
   const byVendor={};
   vendorRuns.sort((a,b)=>a.date.localeCompare(b.date)).forEach(r=>{
-    const key=r.vendor.toLowerCase().trim();
-    if(!byVendor[key])byVendor[key]={vendor:r.vendor,runs:[],total:0};
+    const vv=r.vid?getVendor(r.vid):null,key=vv?vv.id:'n:'+r.vendor.toLowerCase().trim();
+    if(!byVendor[key])byVendor[key]={vendor:vv?vLabel(vv):r.vendor,runs:[],total:0};
     byVendor[key].runs.push(r);byVendor[key].total=+(byVendor[key].total+r.miles).toFixed(1);
   });
 
@@ -1047,7 +1027,7 @@ function rMileageDetail(a){
   // Vendor runs by vendor
   if(Object.keys(byVendor).length>0){
     html+='<div style="font-size:11px;font-weight:700;color:var(--slate);text-transform:uppercase;letter-spacing:.7px;margin:4px 0 8px">Supply Runs'
-      +'<span onclick="go(\'vendor-addresses\')" style="float:right;font-size:10px;text-transform:none;letter-spacing:0;color:var(--pine);cursor:pointer;text-decoration:underline;font-weight:600">Manage addresses ›</span></div>';
+      +'<span onclick="go(\'vendor-addresses\')" style="float:right;font-size:10px;text-transform:none;letter-spacing:0;color:var(--pine);cursor:pointer;text-decoration:underline;font-weight:600">Manage vendors ›</span></div>';
     Object.values(byVendor).sort((a,b)=>b.total-a.total).forEach(v=>{
       html+='<div style="font-size:12px;font-weight:700;color:var(--slate);margin-bottom:6px">'+esc(v.vendor)
         +'<span style="float:right;font-variant-numeric:tabular-nums;color:var(--pine)">'+v.total+' mi</span></div>'
@@ -1227,52 +1207,14 @@ async function lookupDayMiles(date){
   }
 }
 async function lookupRecMiles(d,i){
-  const day=gday(d);const rec=day.receipts[i];
-  if(!rec||!rec.vendor||rec.vendor.trim().length<3)return;
-  const vgeo=sg(K.vg,{})||{},vkey=rec.vendor.toLowerCase().trim();
+  const rec=gday(d).receipts[i];if(!rec)return;
   const el=document.getElementById('mi-rec-'+rec.id);
-  if(vgeo[vkey]){
-    const vd=vgeo[vkey];
-    if(vd.status==='found'||vd.status==='manual'){
-      if(rec.miles===undefined){rec.miles=vd.mi;persist();}
-      if(el)el.innerHTML='<span style="font-size:11px;color:var(--slate)">&#x1F4CD; '+vd.mi+' mi</span>';
-    }else{
-      if(el)el.innerHTML='<span style="font-size:11px;color:var(--slate)">&#x1F4CD; <span style="text-decoration:underline;cursor:pointer" onclick="showAddrInput(\''+rec.id+'\',\''+d+'\','+i+')">Add store address</span></span>';
-    }
-    return;
-  }
-  if(el)el.innerHTML='<span style="font-size:11px;color:var(--slate)">&#x1F4CD; Looking up\u2026</span>';
-  const mi=await getRoundTripMiles(rec.vendor.trim());
-  const vg=sg(K.vg,{})||{};
-  if(mi!==null){
-    vg[vkey]={status:'found',mi};ss(K.vg,vg);
-    if(rec.miles===undefined){rec.miles=mi;persist();}
-    if(el)el.innerHTML='<span style="font-size:11px;color:var(--slate)">&#x1F4CD; '+mi+' mi</span>';
-  }else{
-    vg[vkey]={status:'not-found'};ss(K.vg,vg);
-    if(el)el.innerHTML='<span style="font-size:11px;color:var(--slate)">&#x1F4CD; <span style="text-decoration:underline;cursor:pointer" onclick="showAddrInput(\''+rec.id+'\',\''+d+'\','+i+')">Add store address</span></span>';
-  }
-}
-function showAddrInput(recId,d,i){
-  const el=document.getElementById('mi-rec-'+recId);if(!el)return;
-  el.innerHTML='<div style="display:flex;gap:6px;padding-right:14px;margin-top:2px">'
-    +'<input class="rinp" style="flex:1;font-size:12px" id="ai-'+recId+'" placeholder="25 Main St, Laconia NH" type="text">'
-    +'<button class="bsm" style="background:var(--pine);color:white;font-size:11px;padding:5px 10px" onclick="setVndAddr(\''+d+'\','+i+',document.getElementById(\'ai-'+recId+'\').value)">Save</button>'
-    +'</div>';
-  setTimeout(()=>document.getElementById('ai-'+recId)?.focus(),50);
-}
-async function setVndAddr(d,i,addr){
-  if(!addr||!addr.trim())return;
-  toast('Looking up\u2026');
-  const mi=await getRoundTripMiles(addr);
-  const day=gday(d);const rec=day.receipts[i];if(!rec)return;
-  const vg=sg(K.vg,{})||{},vkey=rec.vendor.toLowerCase().trim();
-  if(mi!==null){
-    vg[vkey]={status:'manual',mi,addr};ss(K.vg,vg);
-    rec.miles=mi;persist();
-    toast('&#x1F4CD; '+mi+' mi saved');
-    rRecs(d);
-  }else{toast("Couldn\u2019t find that address \u2014 try again");}
+  let mi=null;
+  if(rec.vendorId){const v=getVendor(rec.vendorId);if(v&&v.mi!=null)mi=v.mi;}
+  else if(rec.vendor){const vd=(sg(K.vg,{})||{})[rec.vendor.toLowerCase().trim()];if(vd&&vd.mi!=null&&(vd.status==='found'||vd.status==='manual'))mi=vd.mi;}
+  if(mi===null)return;
+  if(rec.miles===undefined){rec.miles=mi;persist();}
+  if(el)el.innerHTML='<span style="font-size:11px;color:var(--slate)">&#x1F4CD; '+rec.miles+' mi</span>';
 }
 function calcYtdMiles(){
   const ytdStart=new Date().getFullYear()+'-01-01';
@@ -1304,17 +1246,9 @@ async function scanHistoricalMileage(){
       for(const[,day] of Object.entries(data.days||{})){
         if(day.timeIn&&day.miles===undefined&&cmi!==null){day.miles=cmi;chg=true;dc++;}
         for(const rec of(day.receipts||[])){
-          if(rec.vendor&&rec.miles===undefined){
-            const vg=sg(K.vg,{})||{},vk=rec.vendor.toLowerCase().trim();
-            if(vg[vk]?.mi!==undefined){rec.miles=vg[vk].mi;chg=true;rc++;}
-            else if(vg[vk]?.status!=='not-found'){
-              const mi=await getRoundTripMiles(rec.vendor.trim());
-              const nvg=sg(K.vg,{})||{};
-              if(mi!==null){nvg[vk]={status:'found',mi};ss(K.vg,nvg);rec.miles=mi;chg=true;rc++;}
-              else{nvg[vk]={status:'not-found'};ss(K.vg,nvg);}
-              await new Promise(r=>setTimeout(r,300));
-            }
-          }
+          if(rec.miles!==undefined)continue;
+          if(rec.vendorId){const v=getVendor(rec.vendorId);if(v&&v.mi!=null){rec.miles=v.mi;chg=true;rc++;}continue;}
+          if(rec.vendor){const vd=(sg(K.vg,{})||{})[rec.vendor.toLowerCase().trim()];if(vd&&vd.mi!=null&&(vd.status==='found'||vd.status==='manual')){rec.miles=vd.mi;chg=true;rc++;}}
         }
       }
       if(chg)ss(k,data);
@@ -1389,75 +1323,264 @@ function getVendorAppearances(){
   return map;
 }
 
+// ── Vendors (Phase 2): one saved record per store, keyed by name + town ─────
+const vNorm=s=>(s||'').toLowerCase().replace(/’/g,"'").replace(/[^a-z0-9']+/g,' ').trim();
+const vKeyOf=(name,town,state)=>vNorm(name)+'|'+vNorm(town)+'|'+vNorm(state||'NH');
+function getVendors(){return sg(K.vendors,[])||[];}
+function saveVendors(list){ss(K.vendors,list);}
+function getVendor(id){return id?getVendors().find(v=>v.id===id)||null:null;}
+function findVendorByKey(k){return getVendors().find(v=>vKeyOf(v.name,v.town,v.state)===k)||null;}
+function vLabel(v){return v.name+(v.town?' · '+v.town:'');}
+function touchVendor(id){const l=getVendors(),v=l.find(x=>x.id===id);if(v){v.lastUsed=Date.now();saveVendors(l);}}
+function walkReceipts(fn,write=true){
+  let n=0;
+  projects.forEach(p=>{sl(K.wkPfx(p.id)).forEach(k=>{
+    const data=sg(k,{days:{},notes:''});let chg=false;
+    Object.values(data.days||{}).forEach(day=>(day.receipts||[]).forEach(rec=>{if(fn(rec)){chg=true;n++;}}));
+    if(chg&&write)ss(k,data);
+  });});
+  return n;
+}
+const isLegacy=(rec,key)=>!rec.vendorId&&rec.vendor&&vNorm(rec.vendor)===key;
+function countLegacy(key){return walkReceipts(rec=>isLegacy(rec,key),false);}
+function setRecVendor(rec,v){rec.vendorId=v.id;rec.vendor=v.name;if(v.mi!=null)rec.miles=v.mi;else delete rec.miles;}
+function linkLegacy(key,v){return walkReceipts(rec=>{if(isLegacy(rec,key)){setRecVendor(rec,v);return true;}return false;});}
+function backfillVendorById(v){return walkReceipts(rec=>{if(rec.vendorId===v.id){setRecVendor(rec,v);return true;}return false;});}
+function flushWeek(){if(nav.screen==='week'&&nav.proj){clearTimeout(saveT);ss(K.wk(nav.proj.id,nav.ws),wd);}}
+function reloadWeek(){if(nav.screen==='week'&&nav.proj)wd=sg(K.wk(nav.proj.id,nav.ws),{days:{},notes:''});}
+
+let _nomLast=0;
+async function nomSearch(q,limit){
+  const wait=Math.max(0,1100-(Date.now()-_nomLast));if(wait)await new Promise(r=>setTimeout(r,wait));_nomLast=Date.now();
+  try{
+    const r=await fetch('https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&countrycodes=us&limit='+limit+'&q='+encodeURIComponent(q));
+    if(!r.ok)return[];const d=await r.json();return Array.isArray(d)?d:[];
+  }catch(e){console.log('Nominatim:',e);return[];}
+}
+function vsAddrLine(r){
+  const a=r.address||{},street=[a.house_number,a.road].filter(Boolean).join(' ');
+  const place=a.city||a.town||a.village||a.hamlet||a.suburb||'';
+  return[street,place].filter(Boolean).join(', ');
+}
+
+// ── Vendor sheet ────────────────────────────────────────────────────────────
+// ctx.type: 'rec' {d,i} pick for a receipt · 'link' {key,name} link old typed names · 'edit' {id} · 'manage' add from list
+let VS={ctx:{},mode:'pick',results:[],q:'',form:{name:'',town:'',state:'NH'}};
+function openVendorSheet(ctx){
+  closeVendorSheet();
+  VS={ctx,mode:'pick',results:[],q:ctx.q||'',form:{name:'',town:'',state:'NH'}};
+  if(ctx.type==='rec'){const rec=gday(ctx.d).receipts[ctx.i];if(rec&&!rec.vendorId&&rec.vendor)VS.q=rec.vendor;}
+  if(ctx.type==='edit'){const v=getVendor(ctx.id);if(!v)return;VS.mode='new';VS.form={name:v.name,town:v.town,state:v.state||'NH'};}
+  if(ctx.type==='manage')VS.mode='new';
+  const bg=document.createElement('div');bg.className='vsheet-bg';bg.id='vsheet';
+  bg.onclick=e=>{if(e.target===bg)closeVendorSheet();};
+  bg.innerHTML='<div class="vsheet"><div class="vsheet-h"><div id="vs-title" style="flex:1;font-size:16px;font-weight:800;color:var(--pine);overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></div>'
+    +'<button class="bsm" style="background:var(--border);color:var(--ink)" onclick="closeVendorSheet()">Close</button></div>'
+    +'<div class="vsheet-b" id="vs-body"></div></div>';
+  document.body.appendChild(bg);renderVS();
+}
+function closeVendorSheet(){const el=document.getElementById('vsheet');if(el)el.remove();}
+function renderVS(){
+  const b=document.getElementById('vs-body'),t=document.getElementById('vs-title');if(!b)return;
+  const c=VS.ctx;
+  if(VS.mode==='pick'){
+    t.textContent=c.type==='link'?'Link “'+c.name+'”':'Choose vendor';
+    let clr='';
+    if(c.type==='rec'){const rec=gday(c.d).receipts[c.i];if(rec&&(rec.vendorId||rec.vendor))clr='<button class="bsm" style="background:none;color:var(--err);width:100%;padding:10px;margin-top:4px" onclick="vsClearRec()">Clear vendor from this receipt</button>';}
+    b.innerHTML=(c.type==='link'?'<div style="font-size:13px;color:var(--slate);line-height:1.5;margin-bottom:10px">Pick the saved vendor these receipts belong to, or add it. Every receipt typed as “'+esc(c.name)+'” gets linked.</div>':'')
+      +'<input class="inp" id="vs-q" type="text" placeholder="Search saved vendors" value="'+esc(VS.q)+'" oninput="VS.q=this.value;renderVSList()" autocomplete="off" autocorrect="off">'
+      +'<div id="vs-list" style="margin-top:10px"></div>'
+      +'<button class="btnp" style="margin-top:4px" onclick="vsStartNew()">+ Add new vendor</button>'+clr;
+    renderVSList();
+    return;
+  }
+  const f=VS.form,isEdit=c.type==='edit';
+  t.textContent=isEdit?'Edit vendor':'New vendor';
+  let cur='';
+  if(isEdit){const v=getVendor(c.id);if(v)cur='<div style="background:var(--greenlt);border:1px solid var(--green);border-radius:12px;padding:10px 14px;margin-bottom:12px">'
+    +'<div style="font-size:11px;font-weight:700;color:var(--green)">CURRENT LOCATION</div>'
+    +'<div style="font-size:13px;color:var(--ink);margin-top:2px">'+esc(v.addr||'Not set')+'</div>'
+    +(v.mi!=null?'<div style="font-size:12px;color:var(--slate);margin-top:2px">&#x1F4CD; '+v.mi+' mi round trip</div>':'')+'</div>';}
+  b.innerHTML=cur+'<div style="display:flex;flex-direction:column;gap:10px">'
+    +'<div><label class="lbl">Store name</label><input class="inp" id="vs-name" type="text" value="'+esc(f.name)+'" placeholder="e.g. Home Depot" autocomplete="off"></div>'
+    +'<div style="display:flex;gap:8px"><div style="flex:1"><label class="lbl">Town</label><input class="inp" id="vs-town" type="text" value="'+esc(f.town)+'" placeholder="e.g. Tilton" autocomplete="off"></div>'
+    +'<div style="width:72px"><label class="lbl">State</label><input class="inp" id="vs-state" type="text" value="'+esc(f.state||'NH')+'" maxlength="2" autocapitalize="characters" style="text-transform:uppercase;text-align:center"></div></div>'
+    +'<button class="btnp" onclick="vsFind()">Find location</button>'
+    +(isEdit?'<button class="bsm" style="background:var(--amberlt);color:var(--amber);padding:11px" onclick="vsSaveNameOnly()">Save name/town, keep current location</button>':'')
+    +(c.type==='rec'||c.type==='link'?'<button class="bsm" style="background:none;color:var(--slate);padding:8px" onclick="VS.mode=\'pick\';renderVS()">&#8249; Back to saved vendors</button>':'')
+    +'</div><div id="vs-res"></div>';
+  setTimeout(()=>{const el=document.getElementById(f.name?'vs-town':'vs-name');if(el&&!el.value)el.focus();},60);
+}
+function renderVSList(){
+  const el=document.getElementById('vs-list');if(!el)return;
+  const all=getVendors(),q=vNorm(VS.q);
+  let list=all.slice().sort((a,b)=>(b.lastUsed||0)-(a.lastUsed||0)||a.name.localeCompare(b.name));
+  if(q)list=list.filter(v=>vNorm(v.name+' '+v.town).includes(q));
+  if(!list.length){
+    el.innerHTML='<div style="padding:10px 4px 14px;font-size:13px;color:var(--slate)">'+(all.length?'No saved vendor matches. Add it below.':'No vendors saved yet. Add your first one below.')+'</div>';
+    return;
+  }
+  el.innerHTML='<div class="card">'+list.slice(0,40).map(v=>'<div class="vrow" onclick="vsChoose(\''+v.id+'\')"><div style="flex:1;min-width:0">'
+    +'<div style="font-size:14px;font-weight:700;color:var(--ink)">'+esc(v.name)+'</div>'
+    +'<div style="font-size:12px;color:var(--slate);margin-top:1px">'+esc(v.town)+(v.state&&v.state!=='NH'?', '+esc(v.state):'')
+    +(v.mi!=null?' &middot; '+v.mi+' mi':'')+(v.approx?' &middot; town center':'')+'</div></div></div>').join('')+'</div>';
+}
+function vsStartNew(){
+  const q=(VS.q||'').trim();
+  VS.mode='new';VS.form={name:q||VS.ctx.name||'',town:'',state:'NH'};renderVS();
+}
+function vsReadForm(){
+  const g=id=>(document.getElementById(id)?.value||'').trim().replace(/\s+/g,' ');
+  VS.form={name:g('vs-name'),town:g('vs-town'),state:(g('vs-state')||'NH').toUpperCase()};
+  return VS.form;
+}
+function vsDupCheck(f){
+  const dup=findVendorByKey(vKeyOf(f.name,f.town,f.state));
+  if(!dup)return null;
+  if(VS.ctx.type==='edit'&&dup.id===VS.ctx.id)return null;
+  return dup;
+}
+async function vsFind(){
+  const f=vsReadForm();
+  if(!f.name||!f.town){toast('Enter store name and town');return;}
+  const dup=vsDupCheck(f);
+  if(dup){
+    if(VS.ctx.type==='edit'){toast('Another vendor already has that name and town');return;}
+    toast('Already saved — using it');vsChoose(dup.id);return;
+  }
+  const el=document.getElementById('vs-res');
+  if(el)el.innerHTML='<div style="padding:16px;text-align:center;font-size:13px;color:var(--slate)">Searching…</div>';
+  let res=await nomSearch(f.name+', '+f.town+', '+f.state,5);
+  if(!res.length)res=await nomSearch(f.name+' '+f.town+' '+f.state,5);
+  VS.results=res;
+  const home=await getCoords(ME.line1);
+  let h='<div style="font-size:11px;font-weight:700;color:var(--slate);text-transform:uppercase;letter-spacing:.7px;margin:16px 0 8px">'
+    +(res.length?'Pick the right store':'Not found on the map')+'</div><div class="card">';
+  res.forEach((r,i)=>{
+    const parts=(r.display_name||'').split(',').map(s=>s.trim());
+    const nm=r.name||parts[0],line=vsAddrLine(r)||parts.slice(1,3).join(', ');
+    const dist=home?haversineKm(home.lat,home.lng,+r.lat,+r.lon):null;
+    h+='<div class="vrow" onclick="vsPickResult('+i+')"><div style="flex:1;min-width:0">'
+      +'<div style="font-size:14px;font-weight:700;color:var(--ink)">'+esc(nm)+'</div>'
+      +'<div style="font-size:12px;color:var(--slate);margin-top:2px">'+esc(line)+'</div></div>'
+      +(dist!==null?'<div style="font-size:12px;color:var(--slate);flex-shrink:0">'+dist+' mi away</div>':'')+'</div>';
+  });
+  h+='<div class="vrow" onclick="vsUseTown()"><div style="flex:1;min-width:0">'
+    +'<div style="font-size:14px;font-weight:700;color:var(--pine)">Use center of '+esc(f.town)+'</div>'
+    +'<div style="font-size:12px;color:var(--slate);margin-top:2px">If the store isn’t listed. Mileage will be close, not exact.</div></div></div></div>';
+  if(el)el.innerHTML=h;
+}
+async function vsPickResult(i){
+  const r=VS.results[i];if(!r)return;
+  const parts=(r.display_name||'').split(',').map(s=>s.trim());
+  await vsSave({lat:+r.lat,lng:+r.lon,addr:vsAddrLine(r)||parts.slice(0,3).join(', '),approx:false});
+}
+async function vsUseTown(){
+  const f=VS.form;toast('Finding '+f.town+'…');
+  const r=(await nomSearch(f.town+', '+f.state,1))[0];
+  if(!r){toast('Couldn’t find that town');return;}
+  await vsSave({lat:+r.lat,lng:+r.lon,addr:f.town+', '+f.state+' (town center)',approx:true});
+}
+async function vsSave(loc){
+  const f=VS.form;toast('Calculating route…');
+  const mi=await getRoundTripMilesCoords(loc.lat,loc.lng);
+  if(mi===null)toast('Route failed — saved without miles');
+  const list=getVendors();
+  if(VS.ctx.type==='edit'){
+    const v=list.find(x=>x.id===VS.ctx.id);if(!v)return;
+    Object.assign(v,{name:f.name,town:f.town,state:f.state},loc,{mi});saveVendors(list);
+    const n=backfillVendorById(v);closeVendorSheet();
+    if(mi!==null)toast(mi+' mi saved'+(n?' · '+n+' receipt'+(n!==1?'s':'')+' updated':''));
+    render();return;
+  }
+  const v={id:uid(),name:f.name,town:f.town,state:f.state,...loc,mi,created:tod(),lastUsed:Date.now()};
+  list.push(v);saveVendors(list);
+  vsChoose(v.id);
+}
+function vsSaveNameOnly(){
+  const f=vsReadForm();
+  if(!f.name||!f.town){toast('Enter store name and town');return;}
+  if(vsDupCheck(f)){toast('Another vendor already has that name and town');return;}
+  const list=getVendors(),v=list.find(x=>x.id===VS.ctx.id);if(!v)return;
+  Object.assign(v,{name:f.name,town:f.town,state:f.state});saveVendors(list);
+  backfillVendorById(v);closeVendorSheet();toast('Saved');render();
+}
+function vsChoose(id){
+  const v=getVendor(id);if(!v)return;const c=VS.ctx;
+  touchVendor(v.id);
+  if(c.type==='rec'){applyVendorToRec(c.d,c.i,v);return;}
+  if(c.type==='link'){
+    flushWeek();const n=linkLegacy(c.key,v);reloadWeek();closeVendorSheet();
+    toast(n+' receipt'+(n!==1?'s':'')+' linked to '+v.name);render();return;
+  }
+  closeVendorSheet();toast('Saved '+vLabel(v));render();
+}
+function applyVendorToRec(d,i,v){
+  const rec=gday(d).receipts[i];if(!rec)return;
+  const oldName=(!rec.vendorId&&rec.vendor)?rec.vendor.trim():'',oldKey=vNorm(oldName);
+  setRecVendor(rec,v);closeVendorSheet();
+  flushWeek();
+  if(oldKey){
+    const n=countLegacy(oldKey);
+    if(n>0&&confirm('Also link '+n+' other receipt'+(n!==1?'s':'')+' typed as "'+oldName+'" to '+vLabel(v)+'?')){
+      linkLegacy(oldKey,v);reloadWeek();render();return;
+    }
+  }
+  rRecs(d);
+}
+function vsClearRec(){
+  const c=VS.ctx,rec=gday(c.d).receipts[c.i];if(!rec)return;
+  delete rec.vendorId;rec.vendor='';delete rec.miles;persist();closeVendorSheet();rRecs(c.d);
+}
+function delVendor(id){
+  const v=getVendor(id);if(!v)return;
+  const n=walkReceipts(rec=>rec.vendorId===id,false);
+  if(!confirm('Delete '+vLabel(v)+'?'+(n?'\n\n'+n+' receipt'+(n!==1?'s':'')+' keep the name "'+v.name+'" but become unlinked.':'')))return;
+  walkReceipts(rec=>{if(rec.vendorId===id){delete rec.vendorId;return true;}return false;});
+  saveVendors(getVendors().filter(x=>x.id!==id));render();
+}
+let _unl=[];
+function vsLink(i){const u=_unl[i];if(u)openVendorSheet({type:'link',key:vNorm(u.name),name:u.name,q:u.name});}
 function rVendorAddresses(a){
-  const vList=sg(K.vnd,[])||[],vgeo=sg(K.vg,{})||{};
-  const appearances=getVendorAppearances();
+  const list=getVendors().slice().sort((x,y)=>x.name.localeCompare(y.name)||(x.town||'').localeCompare(y.town||''));
+  const cnt={},unl={};
+  walkReceipts(rec=>{
+    if(rec.vendorId&&getVendor(rec.vendorId))cnt[rec.vendorId]=(cnt[rec.vendorId]||0)+1;
+    else if(rec.vendor&&rec.vendor.trim()){const k=vNorm(rec.vendor);if(!unl[k])unl[k]={name:rec.vendor.trim(),n:0};unl[k].n++;}
+    return false;
+  },false);
+  _unl=Object.values(unl).sort((x,y)=>y.n-x.n);
   let html='<div class="topbar"><button class="back" onclick="go(\'settings\')">&#8249;</button>'
-    +'<div style="flex:1;font-size:16px;font-weight:700">Vendor Addresses</div></div>'
-    +'<div class="bp">'
-    +'<div style="font-size:13px;color:var(--slate);margin-bottom:12px;line-height:1.5">Tap a vendor to confirm its location. Tap any receipt row to go directly to that week.</div>';
-  if(vList.length===0){
-    html+='<div class="empty"><div style="font-size:32px;margin-bottom:10px">&#x1F4CB;</div><div>No vendors saved yet.</div></div>';
-  }else{
-    vList.forEach((v,idx)=>{
-      const vkey=v.toLowerCase().trim(),vd=vgeo[vkey];
-      const confirmed=vd&&(vd.status==='found'||vd.status==='manual');
-      const notFound=vd&&vd.status==='not-found';
-      let badge='',statusLine='';
-      if(confirmed){badge='<span style="color:var(--green);font-size:14px">&#x2713;</span>';statusLine='<div style="font-size:12px;color:var(--slate);margin-top:2px">'+esc((vd.displayName||vd.addr||'').substring(0,42))+' &middot; '+vd.mi+' mi</div>';}
-      else if(notFound){badge='<span style="color:var(--amber);font-size:14px">&#x26A0;</span>';statusLine='<div style="font-size:12px;color:var(--amber);margin-top:2px">Address not found &mdash; tap to search again</div>';}
-      else{badge='<span style="color:var(--border);font-size:14px">&#x25CB;</span>';statusLine='<div style="font-size:12px;color:var(--slate);margin-top:2px">Tap to find location</div>';}
-      const apps=appearances[vkey]||[];
-      html+='<div class="card" style="margin-bottom:10px">'
-        +'<div style="padding:12px 16px;display:flex;align-items:flex-start;gap:12px;cursor:pointer" onclick="go(\'vendor-addr-search\',{vkey:\''+esc(vkey)+'\',vname:\''+esc(v)+'\'})">'
-        +'<div style="flex:1;min-width:0"><div style="font-size:14px;font-weight:700;color:var(--ink)">'+esc(v)+'</div>'+statusLine+'</div>'
-        +badge
-        +'<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--slate)" stroke-width="2" stroke-linecap="round"><polyline points="9 18 15 12 9 6"/></svg></div>';
-      if(apps.length>0){
-        const shown=apps.slice(0,4);
-        shown.forEach((ap,i)=>{
-          html+='<div style="padding:8px 16px;border-top:1px solid var(--border);display:flex;align-items:center;gap:8px;cursor:pointer" onclick="openProjWeek(\''+ap.projId+'\',\''+ap.ws+'\')">'
-            +'<div style="flex:1;min-width:0"><span style="font-size:12px;color:var(--slate)">'+esc(ap.clientName)+' &mdash; '+esc(ap.projName)+'</span>'
-            +'<span style="font-size:11px;color:var(--border);margin:0 5px">&middot;</span>'
-            +'<span style="font-size:12px;color:var(--slate)">'+fd(ap.date)+(ap.amount?' &middot; '+f$(parseFloat(ap.amount||0)):'')+'</span></div>'
-            +'<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="var(--slate)" stroke-width="2" stroke-linecap="round"><polyline points="9 18 15 12 9 6"/></svg></div>';
-        });
-        if(apps.length>4)html+='<div style="padding:6px 16px;border-top:1px solid var(--border);font-size:11px;color:var(--slate)">+' +(apps.length-4)+' more receipts</div>';
-      }
-      html+='</div>';
+    +'<div style="flex:1;font-size:16px;font-weight:700">Vendors</div></div><div class="bp">'
+    +'<button class="btnp" style="margin-bottom:14px" onclick="openVendorSheet({type:\'manage\'})">+ Add vendor</button>';
+  if(_unl.length){
+    html+='<div style="font-size:11px;font-weight:700;color:var(--amber);text-transform:uppercase;letter-spacing:.7px;margin:4px 0 6px">Unlinked receipt names</div>'
+      +'<div style="font-size:12px;color:var(--slate);line-height:1.5;margin-bottom:8px">Typed before the picker. Tap one to link all its receipts to a saved vendor.</div><div class="card">';
+    _unl.forEach((u,i)=>{
+      html+='<div class="vrow" onclick="vsLink('+i+')"><div style="flex:1;min-width:0;font-size:14px;font-weight:600;color:var(--ink)">'+esc(u.name)+'</div>'
+        +'<div style="font-size:12px;color:var(--slate);flex-shrink:0">'+u.n+' receipt'+(u.n!==1?'s':'')+'</div>'
+        +'<span style="color:var(--amber);font-size:12px;font-weight:700">Link</span></div>';
     });
+    html+='</div>';
+  }
+  html+='<div style="font-size:11px;font-weight:700;color:var(--slate);text-transform:uppercase;letter-spacing:.7px;margin:14px 0 8px">Saved vendors</div>';
+  if(!list.length){
+    html+='<div class="empty" style="padding:30px 20px"><div>No vendors saved yet.</div></div>';
+  }else{
+    html+='<div class="card">';
+    list.forEach(v=>{
+      const n=cnt[v.id]||0;
+      html+='<div class="vrow" style="align-items:flex-start"><div style="flex:1;min-width:0" onclick="openVendorSheet({type:\'edit\',id:\''+v.id+'\'})">'
+        +'<div style="font-size:14px;font-weight:700;color:var(--ink)">'+esc(v.name)+' <span style="font-weight:500;color:var(--slate)">&middot; '+esc(v.town)+(v.state&&v.state!=='NH'?', '+esc(v.state):'')+'</span></div>'
+        +'<div style="font-size:12px;color:var(--slate);margin-top:2px">'+esc(v.addr||'')+(v.mi!=null?' &middot; '+v.mi+' mi':' &middot; <span style="color:var(--amber)">no route</span>')+'</div>'
+        +'<div style="font-size:11px;color:var(--slate);margin-top:2px">'+n+' receipt'+(n!==1?'s':'')+'</div></div>'
+        +'<button class="bsm" style="background:var(--errlt);color:var(--err);padding:6px 10px" onclick="delVendor(\''+v.id+'\')">&#x1F5D1;</button></div>';
+    });
+    html+='</div>';
   }
   html+='</div>';a.innerHTML=html;
 }
 
-let vsrResults=[];
-function rVendorAddrSearch(a){
-  const vgeo=sg(K.vg,{})||{},existing=vgeo[nav.vkey];
-  let html='<div class="topbar"><button class="back" onclick="go(\'vendor-addresses\')">&#8249;</button>'
-    +'<div style="flex:1;font-size:16px;font-weight:700">'+esc(nav.vname)+'</div></div>'
-    +'<div class="bp">';
-  if(existing&&(existing.status==='found'||existing.status==='manual')){
-    html+='<div style="background:var(--greenlt);border:1px solid var(--green);border-radius:12px;padding:12px 16px;margin-bottom:14px">'
-      +'<div style="font-size:11px;font-weight:700;color:var(--green);margin-bottom:4px">CURRENT</div>'
-      +'<div style="font-size:13px;font-weight:700;color:var(--ink)">'+esc((existing.displayName||existing.addr||'').substring(0,60))+'</div>'
-      +'<div style="font-size:12px;color:var(--slate);margin-top:3px">&#x1F4CD; '+existing.mi+' mi round trip</div>'
-      +'<div style="font-size:12px;color:var(--slate);margin-top:2px">Search below to update</div></div>';
-  }
-  html+='<div class="card"><div class="cbody" style="display:flex;flex-direction:column;gap:10px">'
-    +'<label class="lbl">Search</label>'
-    +'<input class="inp" id="vsi" type="text" value="'+esc(nav.vname)+'" placeholder="e.g. Home Depot Plymouth NH">'
-    +'<button class="btnp" onclick="runVendorSearch()">Search</button>'
-    +'</div></div>'
-    +'<div id="vsr"></div>'
-    +'<div style="font-size:11px;font-weight:700;color:var(--slate);text-transform:uppercase;letter-spacing:.7px;margin:16px 0 8px">Or enter address directly</div>'
-    +'<div class="card"><div class="cbody" style="display:flex;flex-direction:column;gap:10px">'
-    +'<input class="inp" id="vmi" type="text" placeholder="e.g. 1 Home Depot Dr, Tilton NH">'
-    +'<button class="btnp" style="background:var(--slate)" onclick="useManualVendorAddr()">Use This Address</button>'
-    +'</div></div>'
-    +'<div style="margin-top:12px"><button class="bsm" style="background:var(--errlt);color:var(--err);width:100%;padding:12px" onclick="removeVendorFromList()">Remove from Vendor List</button></div>'
-    +'</div>';
-  a.innerHTML=html;vsrResults=[];
-}
 let clAddrResults=[];
 async function confirmClientAddr(){
   const addr=document.getElementById('fa')?.value?.trim();
@@ -1508,68 +1631,6 @@ async function pickClientAddr(idx){
     +'<div style="font-size:12px;color:var(--slate);margin-top:1px">&#x1F4CD; '+mi+' mi round trip &mdash; save to apply</div></div>';
 }
 
-function removeVendorFromList(){
-  if(!confirm('Remove "'+nav.vname+'" from your vendor list?\n\nThis won\'t affect past receipts — it just removes the name from the picker.'))return;
-  const list=sg(K.vnd,[])||[];
-  ss(K.vnd,list.filter(v=>v.toLowerCase().trim()!==nav.vkey));
-  const vg=sg(K.vg,{})||{};delete vg[nav.vkey];ss(K.vg,vg);
-  go('vendor-addresses');
-}
-async function runVendorSearch(){
-  const q=document.getElementById('vsi')?.value?.trim();if(!q)return;
-  const el=document.getElementById('vsr');
-  if(el)el.innerHTML='<div style="padding:20px;text-align:center;font-size:13px;color:var(--slate)">Searching\u2026</div>';
-  try{
-    await new Promise(r=>setTimeout(r,220));
-    const r=await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=5&countrycodes=us&q='+encodeURIComponent(q),{headers:{'User-Agent':'CarpentryApp/1.0'}});
-    vsrResults=await r.json();
-    if(!vsrResults.length){if(el)el.innerHTML='<div style="padding:16px;font-size:13px;color:var(--slate);text-align:center">No results — try a broader search or use the address field below.</div>';return;}
-    const home=await getCoords(ME.line1);
-    let rhtml='<div style="font-size:11px;font-weight:700;color:var(--slate);text-transform:uppercase;letter-spacing:.7px;margin:14px 0 8px">Results</div><div class="card">';
-    vsrResults.forEach((res,i)=>{
-      const lat=parseFloat(res.lat),lng=parseFloat(res.lon);
-      const dist=home?haversineKm(home.lat,home.lng,lat,lng):null;
-      const parts=res.display_name.split(',').map(s=>s.trim());
-      rhtml+='<div style="padding:13px 16px;'+(i>0?'border-top:1px solid var(--border)':'')+';cursor:pointer;display:flex;align-items:center;gap:10px" onclick="confirmVendorResult('+i+')">'
-        +'<div style="flex:1;min-width:0">'
-        +'<div style="font-size:14px;font-weight:700;color:var(--ink)">'+esc(parts[0])+'</div>'
-        +'<div style="font-size:12px;color:var(--slate);margin-top:2px">'+esc(parts.slice(1,3).join(', '))+'</div>'
-        +'</div>'
-        +(dist!==null?'<div style="font-size:12px;color:var(--slate);flex-shrink:0">'+dist+' mi away</div>':"")
-        +'<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--slate)" stroke-width="2" stroke-linecap="round"><polyline points="9 18 15 12 9 6"/></svg>'
-        +'</div>';
-    });
-    rhtml+='</div>';
-    if(el)el.innerHTML=rhtml;
-  }catch(e){if(el)el.innerHTML='<div style="padding:16px;font-size:13px;color:var(--err);text-align:center">Search failed \u2014 check connection</div>';}
-}
-async function confirmVendorResult(idx){
-  const res=vsrResults[idx];if(!res)return;
-  toast('Calculating route\u2026');
-  const lat=parseFloat(res.lat),lng=parseFloat(res.lon);
-  const mi=await getRoundTripMilesCoords(lat,lng);
-  if(mi===null){toast('Route failed \u2014 try manual address');return;}
-  const parts=res.display_name.split(',').map(s=>s.trim());
-  const displayName=parts.slice(0,3).join(', ');
-  const vg=sg(K.vg,{})||{};
-  vg[nav.vkey]={status:'found',mi,displayName,addr:res.display_name};ss(K.vg,vg);
-  const count=backfillVendorMiles(nav.vkey,mi);
-  toast(mi+' mi saved \u00b7 '+count+' receipt'+(count!==1?'s':'')+' updated');
-  go('vendor-addresses');
-}
-async function useManualVendorAddr(){
-  const addr=document.getElementById('vmi')?.value?.trim();
-  if(!addr){toast('Enter an address');return;}
-  toast('Looking up\u2026');
-  const mi=await getRoundTripMiles(addr);
-  if(!mi){toast("Couldn\u2019t find that address \u2014 try again");return;}
-  const vg=sg(K.vg,{})||{};
-  vg[nav.vkey]={status:'manual',mi,displayName:addr,addr};ss(K.vg,vg);
-  const count=backfillVendorMiles(nav.vkey,mi);
-  toast(mi+' mi saved \u00b7 '+count+' receipt'+(count!==1?'s':'')+' updated');
-  go('vendor-addresses');
-}
-
 async function hardRefresh(){
   toast("Clearing cache\u2026");
   try{
@@ -1615,7 +1676,7 @@ function rSettings(a){
     +'<div class="card"><div class="cbody" style="display:flex;flex-direction:column;gap:10px">'
     +'<div style="font-size:13px;color:var(--slate);line-height:1.6">Scan all past weeks and backfill mileage for every day you clocked in and every receipt with a vendor name. Safe to run multiple times.</div>'
     +'<button class="btnp" style="background:var(--pine)" onclick="scanHistoricalMileage()">Calculate Mileage for Past Entries</button>'
-    +'<button class="btnp" style="background:var(--slate)" onclick="go(\'vendor-addresses\')">&#x1F4CD; Manage Vendor Addresses</button>'
+    +'<button class="btnp" style="background:var(--slate)" onclick="go(\'vendor-addresses\')">&#x1F4CD; Manage Vendors</button>'
     +'</div></div>'
     +'<div style="font-size:11px;font-weight:700;color:var(--slate);text-transform:uppercase;letter-spacing:.7px;margin:16px 0 8px">&#x1F4CD; Add Pre-App Miles</div>'
     +'<div class="card"><div class="cbody" style="display:flex;flex-direction:column;gap:12px">'
