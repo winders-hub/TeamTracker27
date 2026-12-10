@@ -419,6 +419,68 @@ function recsHTML(d,recs){
       +'</div></div>';
   }).join("");
 }
+// ── Receipt reading: on-device OCR (Tesseract.js, files self-hosted in ./ocr) ──
+// Nothing leaves the phone. Fills in the amount (only if empty) and a saved vendor
+// (only if none chosen yet); both stay editable.
+const OCR_BASE=new URL('ocr/',location.href).href;
+let _ocrWorker=null,_ocrLoading=null;
+function loadScript(src){return new Promise((res,rej)=>{const s=document.createElement('script');s.src=src;s.onload=res;s.onerror=rej;document.head.appendChild(s);});}
+async function ocrWorker(){
+  if(_ocrWorker)return _ocrWorker;
+  if(!_ocrLoading)_ocrLoading=(async()=>{
+    if(!window.Tesseract)await loadScript(OCR_BASE+'tesseract.min.js');
+    _ocrWorker=await Tesseract.createWorker('eng',1,{workerPath:OCR_BASE+'worker.min.js',corePath:OCR_BASE,langPath:OCR_BASE,gzip:true,workerBlobURL:false});
+    return _ocrWorker;
+  })().catch(e=>{_ocrLoading=null;throw e;});
+  return _ocrLoading;
+}
+function ocrCanvas(file){return new Promise((res,rej)=>{
+  const url=URL.createObjectURL(file),img=new Image();
+  img.onload=()=>{
+    const M=2000,sc=Math.min(1,M/Math.max(img.width,img.height)),w=Math.round(img.width*sc),h=Math.round(img.height*sc);
+    const c=document.createElement('canvas');c.width=w;c.height=h;const x=c.getContext('2d');x.drawImage(img,0,0,w,h);
+    const d=x.getImageData(0,0,w,h),p=d.data;
+    for(let i=0;i<p.length;i+=4){let g=0.299*p[i]+0.587*p[i+1]+0.114*p[i+2];g=Math.max(0,Math.min(255,(g-128)*1.4+128));p[i]=p[i+1]=p[i+2]=g;}
+    x.putImageData(d,0,0);URL.revokeObjectURL(url);res(c);
+  };
+  img.onerror=e=>{URL.revokeObjectURL(url);rej(e);};img.src=url;
+});}
+function parseReceiptTotal(text){
+  const lines=text.split(/\n/).map(l=>l.trim()).filter(Boolean);
+  const amounts=l=>[...l.replace(/(\d)\s*[,.]\s*(\d{2})(?!\d)/g,'$1.$2').matchAll(/(\d{1,3}(?:,\d{3})+|\d+)\.(\d{2})(?!\d)/g)].map(m=>parseFloat(m[1].replace(/,/g,'')+'.'+m[2]));
+  const pick=re=>{let best=null;lines.forEach(l=>{if(!re.test(l)||/sub\s*-?\s*tot|saving|discount|you saved|change|tender|cash\b/i.test(l))return;amounts(l).forEach(a=>{if(best===null||a>best)best=a;});});return best;};
+  const t=pick(/\btotal\b|tota1|t0tal/i);if(t!==null)return{total:t,sure:true};
+  const b=pick(/balance|amount\s*due|\bdue\b|grand/i);if(b!==null)return{total:b,sure:true};
+  const all=lines.flatMap(l=>/change|cash\b|tender/i.test(l)?[]:amounts(l)).filter(a=>a<100000);
+  return all.length?{total:Math.max(...all),sure:false}:{total:null,sure:false};
+}
+function matchVendorText(text){
+  const n=s=>vNorm(s).replace(/'/g,''),T=' '+n(text)+' ';
+  const hits=getVendors().filter(v=>n(v.name).length>=3&&T.includes(' '+n(v.name)));
+  if(!hits.length)return null;
+  const byTown=hits.filter(v=>v.town&&T.includes(' '+n(v.town)+' '));
+  const pool=byTown.length?byTown:hits;
+  if(VS.here)return pool.slice().sort((a,b)=>haversineKm(VS.here.lat,VS.here.lng,a.lat,a.lng)-haversineKm(VS.here.lat,VS.here.lng,b.lat,b.lng))[0];
+  return pool.slice().sort((a,b)=>(b.lastUsed||0)-(a.lastUsed||0))[0];
+}
+async function readReceipt(file,d,recId){
+  const pid=nav.proj&&nav.proj.id,ws=nav.ws;
+  const slot=()=>document.getElementById('mi-rec-'+recId);
+  const note=html=>{const el=slot();if(!el)return;let n=document.getElementById('ocr-'+recId);if(!n){n=document.createElement('span');n.id='ocr-'+recId;n.style.cssText='font-size:11px;color:var(--slate);margin-left:8px';el.appendChild(n);}n.innerHTML=html;};
+  note('&#x1F50E; Reading receipt…');
+  let text='';
+  try{const w=await ocrWorker();const c=await ocrCanvas(file);text=(await w.recognize(c)).data.text||'';}
+  catch(e){console.log('OCR:',e);note('');toast('Couldn’t read the receipt');return;}
+  const r=parseReceiptTotal(text),v=matchVendorText(text);
+  const here=nav.screen==='week'&&nav.proj&&nav.proj.id===pid&&nav.ws===ws;
+  const data=here?wd:sg(K.wk(pid,ws),{days:{},notes:''});
+  const rec=((data.days[d]||{}).receipts||[]).find(x=>x.id===recId);if(!rec){note('');return;}
+  const got=[];
+  if(r.total!==null&&!rec.amount){rec.amount=r.total.toFixed(2);got.push(f$(r.total)+(r.sure?'':' (best guess)'));}
+  if(v&&!rec.vendorId&&!(rec.vendor||'').trim()){setRecVendor(rec,v);touchVendor(v.id);got.push(v.name);}
+  if(here){persist();rRecs(d);rSum();}else ss(K.wk(pid,ws),data);
+  toast(got.length?'Read: '+got.join(' · ')+' — check it':(r.total===null?'Couldn’t find a total — enter it by hand':'Receipt read'));
+}
 async function pickImg(d,i){
   const inp=document.createElement("input");inp.type="file";inp.accept="image/*";
   inp.style.cssText="position:fixed;top:-100px;left:-100px;opacity:0";
@@ -428,8 +490,10 @@ async function pickImg(d,i){
     const f=e.target.files?.[0];if(!f)return;toast("Compressing...");
     const comp=await compressImg(f);const key=K.img(uid());ssr(key,comp);
     const day=gday(d);
-    if(day.receipts[i]){if(day.receipts[i].imgKey)sd(day.receipts[i].imgKey);day.receipts[i].imgKey=key;}
+    const rec=day.receipts[i];
+    if(rec){if(rec.imgKey)sd(rec.imgKey);rec.imgKey=key;}
     persist();rRecs(d);toast("Photo saved");
+    if(rec&&(!rec.amount||!(rec.vendorId||(rec.vendor||'').trim())))readReceipt(f,d,rec.id);
   };inp.click();
 }
 function showImg(k){

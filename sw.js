@@ -1,4 +1,4 @@
-const CACHE="tt27-v2";
+const CACHE="tt27-v3";
 const APP_URL="/TeamTracker27/index.html";
 const ASSETS=[
   APP_URL,
@@ -25,6 +25,14 @@ self.addEventListener("fetch",e=>{
         return r;
       }).catch(()=>caches.match(e.request))
     );
+    return;
+  }
+  // Cache-first for the self-hosted receipt reader (large, never changes per version)
+  if(url.origin===location.origin&&url.pathname.startsWith("/TeamTracker27/ocr/")){
+    e.respondWith(caches.match(e.request).then(r=>r||fetch(e.request).then(fr=>{
+      if(fr.ok){const clone=fr.clone();caches.open(CACHE).then(c=>c.put(e.request,clone));}
+      return fr;
+    })));
     return;
   }
   // Cache-first for CDN assets (jsPDF) only — never cache API calls (Nominatim, OSRM, sync)
