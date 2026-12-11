@@ -122,6 +122,20 @@ function wkKeys(pid){return sl(K.wkPfx(pid)).filter(k=>/__\d{4}-\d{2}-\d{2}$/.te
 const sl=(p)=>{const ks=[];for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(k&&k.startsWith(p))ks.push(k);}return ks;};
 
 let syncUrl=localStorage.getItem("carp-sync-url")||DEFAULT_SYNC_URL;
+// Sync key: a shared secret the Apps Script checks (sent as "auth"). Stored only on
+// this device, never in the code or the sheet.
+const SYNC_KEY_LS='tt-sync-key';
+const syncKey=()=>localStorage.getItem(SYNC_KEY_LS)||'';
+const syncGetAll=()=>syncUrl+'?action=getAll&auth='+encodeURIComponent(syncKey());
+const syncBody=o=>JSON.stringify({...o,auth:syncKey()});
+function syncDenied(d){
+  if(d&&d.ok===false&&/unauth/i.test(d.error||'')){
+    if(localStorage.getItem('tt-sync-denied')!=='1'){localStorage.setItem('tt-sync-denied','1');toast('Sync key missing or wrong \u2014 check Settings');}
+    return true;
+  }
+  if(d&&d.ok)localStorage.removeItem('tt-sync-denied');
+  return false;
+}
 if(!localStorage.getItem("carp-sync-url"))localStorage.setItem("carp-sync-url",DEFAULT_SYNC_URL);
 
 // User stored device-globally (which person is using this phone)
@@ -137,18 +151,18 @@ let K=CURRENT_USER?mkK(CURRENT_USER):{wk:()=>"",wkPfx:()=>"",img:()=>"",invd:()=
 
 function setUser(u){CURRENT_USER=u;localStorage.setItem('tt-user',u);K=mkK(u);}
 
-function isLocalOnly(k){return k==="carp-sync-url"||k==="tt-user"||(CURRENT_USER&&(k===K.last||k===K.ytd));}
+function isLocalOnly(k){return k==="carp-sync-url"||k==="tt-user"||k===SYNC_KEY_LS||(CURRENT_USER&&(k===K.last||k===K.ytd));}
 
 async function bgSync(action,key,value){
   if(!syncUrl||key.includes('img-')||isLocalOnly(key))return;
-  try{await fetch(syncUrl,{method:"POST",redirect:"follow",body:JSON.stringify({action,key,value})});}catch{}
+  try{const r=await fetch(syncUrl,{method:"POST",redirect:"follow",body:syncBody({action,key,value})});try{syncDenied(await r.json());}catch{}}catch{}
 }
 async function pullFromSheets(){
   if(!syncUrl)return false;
   try{
     const ctrl=new AbortController(),t=setTimeout(()=>ctrl.abort(),6000);
-    const r=await fetch(syncUrl+"?action=getAll",{redirect:"follow",signal:ctrl.signal});
-    clearTimeout(t);const d=await r.json();
+    const r=await fetch(syncGetAll(),{redirect:"follow",signal:ctrl.signal});
+    clearTimeout(t);const d=await r.json();if(syncDenied(d))return false;
     if(d.ok&&d.data){Object.entries(d.data).forEach(([k,v])=>{if(!k.includes('img-')&&!isLocalOnly(k)){try{localStorage.setItem(k,v);}catch{}}});return true;}
   }catch(e){if(e.name==="AbortError")console.log("Sync timed out");else console.error("Pull:",e);}
   return false;
@@ -158,7 +172,7 @@ async function pushToSheets(){
   const pfx=CURRENT_USER==='dennis'?'carp-dennis-':'carp-dan-';
   const data={};
   for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(k&&k.startsWith(pfx)&&!k.includes('img-')&&!isLocalOnly(k))data[k]=localStorage.getItem(k);}
-  try{const r=await fetch(syncUrl,{method:"POST",redirect:"follow",body:JSON.stringify({action:"setMany",data})});const d=await r.json();return d.ok;}catch{return false;}
+  try{const r=await fetch(syncUrl,{method:"POST",redirect:"follow",body:syncBody({action:"setMany",data})});const d=await r.json();syncDenied(d);return d.ok;}catch{return false;}
 }
 
 function ss(k,v){try{localStorage.setItem(k,JSON.stringify(v));}catch{} bgSync("set",k,JSON.stringify(v));}
@@ -265,6 +279,8 @@ function rClients(a){
     +'<div style="font-size:11px;color:#9BBFA9;text-transform:uppercase;letter-spacing:.4px;margin-top:1px">'+esc(ME.name)+'</div></div>'
     +'<button class="bsm" style="background:var(--amber);color:white;font-size:22px;padding:3px 11px;font-weight:300" onclick="go(\'add-cl\',{ex:null})">+</button></div>'
     +'<div class="bp">'
+    +(localStorage.getItem('tt-sync-denied')==='1'?'<div onclick="go(\'settings\')" style="background:var(--errlt);border:1.5px solid var(--err);border-radius:12px;padding:11px 16px;margin-bottom:14px;cursor:pointer">'
+      +'<div style="font-size:14px;font-weight:800;color:var(--err)">Sync is off \u2014 key missing or wrong</div><div style="font-size:12px;color:var(--ink);margin-top:2px">Changes are only on this device. Tap to enter your sync key.</div></div>':'')
     +'<button onclick="go(\'expenses\')" style="background:var(--paper);border:1.5px solid var(--border);border-radius:12px;padding:11px 16px;width:100%;text-align:left;cursor:pointer;display:flex;align-items:center;gap:10px;margin-bottom:14px;font-family:inherit">'
     +'<span style="font-size:18px">&#x1F9FE;</span><span style="font-size:14px;font-weight:700;color:var(--ink)">My Business Expenses</span>'
     +'<svg style="margin-left:auto" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--slate)" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg></button>'
@@ -596,8 +612,8 @@ async function sheetAll(force){
   if(!force&&_sheetCache&&Date.now()-_sheetAt<60000)return _sheetCache;
   try{
     const ctrl=new AbortController(),t=setTimeout(()=>ctrl.abort(),15000);
-    const r=await fetch(syncUrl+'?action=getAll',{redirect:'follow',signal:ctrl.signal});clearTimeout(t);
-    const d=await r.json();if(d.ok&&d.data){_sheetCache=d.data;_sheetAt=Date.now();return d.data;}
+    const r=await fetch(syncGetAll(),{redirect:'follow',signal:ctrl.signal});clearTimeout(t);
+    const d=await r.json();syncDenied(d);if(d.ok&&d.data){_sheetCache=d.data;_sheetAt=Date.now();return d.data;}
   }catch(e){console.log('sheetAll:',e);}
   return null;
 }
@@ -2051,6 +2067,10 @@ function rSettings(a){
     +'<div class="card"><div class="cbody" style="display:flex;flex-direction:column;gap:14px">'
     +'<div><label class="lbl">Apps Script URL</label><input class="inp" id="surl" type="url" value="'+esc(syncUrl)+'" placeholder="https://script.google.com/macros/s/...">'
     +'<div style="font-size:12px;color:var(--slate);margin-top:6px;line-height:1.5">Connects the app to your Google Sheet.</div></div>'
+    +'<div><label class="lbl">Sync key</label><div style="display:flex;gap:6px"><input class="inp" id="skey" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" value="'+esc(syncKey())+'" placeholder="Paste your sync key" style="flex:1;font-family:ui-monospace,Menlo,monospace">'
+      +'<button class="bsm" style="background:var(--border);color:var(--ink)" onclick="const i=document.getElementById(\'skey\');i.type=i.type===\'password\'?\'text\':\'password\'">Show</button></div>'
+      +'<div style="font-size:12px;color:var(--slate);margin-top:6px;line-height:1.5">Kept only on this device. Every phone or computer that syncs needs the same key, and so does your Apps Script.'
+      +(syncKey()?'':' <span style="text-decoration:underline;cursor:pointer;color:var(--pine)" onclick="genSyncKey()">Generate a new key</span>')+'</div></div>'
     +'<button class="btnp" onclick="saveSyncUrl()">Save &amp; Test Connection</button></div></div>'
     +'<div style="font-size:11px;font-weight:700;color:var(--slate);text-transform:uppercase;letter-spacing:.7px;margin:16px 0 8px">One-Time Data Push</div>'
     +'<div class="card"><div class="cbody" style="display:flex;flex-direction:column;gap:10px">'
@@ -2082,9 +2102,19 @@ function rSettings(a){
     +'<button class="btnp" onclick="saveManualMiles()">Save Miles</button>'
     +'</div></div></div>';
 }
+function genSyncKey(){
+  const a=new Uint8Array(24);crypto.getRandomValues(a);
+  const k=Array.from(a,b=>'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789'[b%57]).join('');
+  const i=document.getElementById('skey');if(i){i.value=k;i.type='text';i.select();}
+  toast('New key made \u2014 tap Save, then copy it into your Apps Script');
+}
 async function saveSyncUrl(){
-  const url=document.getElementById("surl").value.trim();syncUrl=url;localStorage.setItem("carp-sync-url",url);toast("Testing connection...");
-  try{const r=await fetch(url+"?action=getAll",{redirect:"follow"});const d=await r.json();toast(d.ok?"Connected \u2713":"Error \u2014 check script");}catch{toast("Connection failed \u2014 check URL");}
+  const url=document.getElementById("surl").value.trim();syncUrl=url;localStorage.setItem("carp-sync-url",url);
+  const k=(document.getElementById("skey")?.value||'').trim();if(k)localStorage.setItem(SYNC_KEY_LS,k);else localStorage.removeItem(SYNC_KEY_LS);
+  toast("Testing connection...");
+  try{const r=await fetch(syncGetAll(),{redirect:"follow"});const d=await r.json();
+    if(syncDenied(d))toast("Connected, but the sync key was rejected");else toast(d.ok?"Connected \u2713":"Error \u2014 check script");
+  }catch{toast("Connection failed \u2014 check URL");}
 }
 // ── Two-way merge with Google Sheets ────────────────────────────────────────
 // Combines this device's data with the sheet. For Dennis, old pre-TeamTracker
@@ -2138,8 +2168,8 @@ async function mergeWithSheets(){
   let remote;
   try{
     const ctrl=new AbortController(),t=setTimeout(()=>ctrl.abort(),20000);
-    const r=await fetch(syncUrl+'?action=getAll',{redirect:'follow',signal:ctrl.signal});clearTimeout(t);
-    const d=await r.json();if(!d.ok||!d.data)return null;remote=d.data;
+    const r=await fetch(syncGetAll(),{redirect:'follow',signal:ctrl.signal});clearTimeout(t);
+    const d=await r.json();syncDenied(d);if(!d.ok||!d.data)return null;remote=d.data;
   }catch(e){console.log('Merge pull:',e);return null;}
   flushWeek();
   const keys=[];for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(k)keys.push(k);}
@@ -2147,8 +2177,8 @@ async function mergeWithSheets(){
   const nUp=Object.keys(toSheet).length;
   if(nUp){
     try{
-      const r=await fetch(syncUrl,{method:'POST',redirect:'follow',body:JSON.stringify({action:'setMany',data:toSheet})});
-      const d=await r.json();if(!d.ok)return null;
+      const r=await fetch(syncUrl,{method:'POST',redirect:'follow',body:syncBody({action:'setMany',data:toSheet})});
+      const d=await r.json();syncDenied(d);if(!d.ok)return null;
     }catch(e){console.log('Merge push:',e);return null;}
   }
   Object.entries(toLocal).forEach(([k,v])=>{try{localStorage.setItem(k,v);}catch{}});
