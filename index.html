@@ -126,6 +126,16 @@ let syncUrl=localStorage.getItem("carp-sync-url")||DEFAULT_SYNC_URL;
 // this device, never in the code or the sheet.
 const SYNC_KEY_LS='tt-sync-key';
 const syncKey=()=>localStorage.getItem(SYNC_KEY_LS)||'';
+// Setup link (…/#key=…): if this device has no key yet, take it from the link. The
+// home-screen icon keeps the link, so a wiped device reconnects by itself.
+(()=>{const m=location.hash.match(/(?:#|&)key=([A-Za-z0-9]{16,64})/);
+  if(m&&!localStorage.getItem(SYNC_KEY_LS)){localStorage.setItem(SYNC_KEY_LS,m[1]);localStorage.removeItem('tt-sync-denied');}})();
+const setupLink=()=>location.origin+location.pathname.replace(/index\.html$/,'')+'#key='+syncKey();
+async function copySetupLink(){
+  if(!syncKey()){toast('Save a sync key first');return;}
+  const l=setupLink();
+  try{await navigator.clipboard.writeText(l);toast('Setup link copied');}catch{prompt('Copy this setup link:',l);}
+}
 const syncGetAll=()=>syncUrl+'?action=getAll&auth='+encodeURIComponent(syncKey());
 const syncBody=o=>JSON.stringify({...o,auth:syncKey()});
 function syncDenied(d){
@@ -280,7 +290,7 @@ function rClients(a){
     +'<button class="bsm" style="background:var(--amber);color:white;font-size:22px;padding:3px 11px;font-weight:300" onclick="go(\'add-cl\',{ex:null})">+</button></div>'
     +'<div class="bp">'
     +(localStorage.getItem('tt-sync-denied')==='1'?'<div onclick="go(\'settings\')" style="background:var(--errlt);border:1.5px solid var(--err);border-radius:12px;padding:11px 16px;margin-bottom:14px;cursor:pointer">'
-      +'<div style="font-size:14px;font-weight:800;color:var(--err)">Sync is off \u2014 key missing or wrong</div><div style="font-size:12px;color:var(--ink);margin-top:2px">Changes are only on this device. Tap to enter your sync key.</div></div>':'')
+      +'<div style="font-size:14px;font-weight:800;color:var(--err)">Sync is off \u2014 key missing or wrong</div><div style="font-size:12px;color:var(--ink);margin-top:2px">Changes are only on this device. Open your setup link, or tap to check Settings.</div></div>':'')
     +'<button onclick="go(\'expenses\')" style="background:var(--paper);border:1.5px solid var(--border);border-radius:12px;padding:11px 16px;width:100%;text-align:left;cursor:pointer;display:flex;align-items:center;gap:10px;margin-bottom:14px;font-family:inherit">'
     +'<span style="font-size:18px">&#x1F9FE;</span><span style="font-size:14px;font-weight:700;color:var(--ink)">My Business Expenses</span>'
     +'<svg style="margin-left:auto" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--slate)" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg></button>'
@@ -2070,7 +2080,10 @@ function rSettings(a){
     +'<div><label class="lbl">Sync key</label><div style="display:flex;gap:6px"><input class="inp" id="skey" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" value="'+esc(syncKey())+'" placeholder="Paste your sync key" style="flex:1;font-family:ui-monospace,Menlo,monospace">'
       +'<button class="bsm" style="background:var(--border);color:var(--ink)" onclick="const i=document.getElementById(\'skey\');i.type=i.type===\'password\'?\'text\':\'password\'">Show</button></div>'
       +'<div style="font-size:12px;color:var(--slate);margin-top:6px;line-height:1.5">Kept only on this device. Every phone or computer that syncs needs the same key, and so does your Apps Script.'
-      +(syncKey()?'':' <span style="text-decoration:underline;cursor:pointer;color:var(--pine)" onclick="genSyncKey()">Generate a new key</span>')+'</div></div>'
+      +(syncKey()?'':' <span style="text-decoration:underline;cursor:pointer;color:var(--pine)" onclick="genSyncKey()">Generate a new key</span>')+'</div>'
+      +(syncKey()?'<button class="bsm" style="background:var(--greenlt);color:var(--green);width:100%;padding:10px;margin-top:8px" onclick="copySetupLink()">Copy setup link</button>'
+        +'<div style="font-size:12px;color:var(--slate);margin-top:6px;line-height:1.5">Open the setup link on a phone and Add to Home Screen \u2014 the key comes with it, no typing. Send it to Dan the same way, privately.</div>':'')
+      +'</div>'
     +'<button class="btnp" onclick="saveSyncUrl()">Save &amp; Test Connection</button></div></div>'
     +'<div style="font-size:11px;font-weight:700;color:var(--slate);text-transform:uppercase;letter-spacing:.7px;margin:16px 0 8px">One-Time Data Push</div>'
     +'<div class="card"><div class="cbody" style="display:flex;flex-direction:column;gap:10px">'
