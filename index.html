@@ -1450,10 +1450,15 @@ function rMileageDetail(a){
 // Code: "TT27EXP:" + base64(UTF-8 JSON [[date,vendor,amount,category,note],...]).
 // Skips anything already present with the same date, store and amount.
 function parseExpCode(txt){
-  const m=(txt||'').replace(/\s+/g,'').match(/TT27EXP:([A-Za-z0-9+/=_-]+)/);if(!m)return null;
+  // Tolerant: ignore any invisible/odd characters a chat or phone adds when copying
+  const t=(txt||'').normalize('NFKC'),i=t.search(/TT27EXP\s*[:\uFF1A]/i);if(i<0)return null;
+  let c=t.slice(i).replace(/^TT27EXP\s*[:\uFF1A]/i,'').replace(/[^A-Za-z0-9+/=_-]/g,'').replace(/=+.*$/,m=>m.match(/^=+/)[0]);
+  c=c.replace(/-/g,'+').replace(/_/g,'/').replace(/=/g,'');
+  const dec=x=>{while(x.length%4)x+='=';const b=atob(x),u=new Uint8Array([...b].map(ch=>ch.charCodeAt(0)));return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(u));};
+  let rows=null;
+  for(let cut=0;cut<=Math.min(80,c.length-4)&&!rows;cut++){try{const r=dec(c.slice(0,c.length-cut));if(Array.isArray(r))rows=r;}catch(e){}} // trailing text after the code is trimmed off
   try{
-    const b=atob(m[1].replace(/-/g,'+').replace(/_/g,'/')),u=new Uint8Array([...b].map(c=>c.charCodeAt(0)));
-    const rows=JSON.parse(new TextDecoder().decode(u));if(!Array.isArray(rows))return null;
+    if(!rows)return null;
     return rows.map(r=>({date:String(r[0]||tod()).slice(0,10),vendor:String(r[1]||'').trim(),amount:(+r[2]||0).toFixed(2),category:EXP_CATS.includes(r[3])?r[3]:'Other',notes:String(r[4]||'').trim()})).filter(r=>+r.amount>0);
   }catch(e){return null;}
 }
@@ -1461,7 +1466,8 @@ const expSig=e=>(e.date||'')+'|'+vNorm(e.vendor).replace(/'/g,'')+'|'+(+e.amount
 function previewImport(){
   const rows=parseExpCode(document.getElementById('imp-code').value),el=document.getElementById('imp-prev');
   window._impRows=rows||[];
-  if(!rows){el.innerHTML='<div style="padding:12px 4px;font-size:13px;color:var(--err)">That doesn\u2019t look like an import code. Copy the whole code, starting with TT27EXP:</div>';return;}
+  if(!rows){const has=/TT27EXP/i.test(document.getElementById('imp-code').value);
+    el.innerHTML='<div style="padding:12px 4px;font-size:13px;color:var(--err)">'+(has?'The code looks cut off or changed. Copy it again \u2014 tap the code block\u2019s Copy button rather than selecting by hand.':'That doesn\u2019t look like an import code. Copy the whole code, starting with TT27EXP:')+'</div>';return;}
   const have=new Set((sg(K.exp,[])||[]).map(expSig));
   const fresh=rows.filter(r=>!have.has(expSig(r))),dup=rows.length-fresh.length;window._impRows=fresh;
   const tot=fresh.reduce((s,r)=>s+(+r.amount),0);
