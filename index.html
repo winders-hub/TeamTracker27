@@ -638,11 +638,50 @@ function sumJob(keys,getRaw,pfx,pid,rate){
   });
   h=+h.toFixed(2);return{h,lab:+(h*rate).toFixed(2),mat:+m.toFixed(2)};
 }
+// ── Past spend: catch-up totals entered per project (labor $ / materials $) ──
+// Counts toward the job total and estimate; never invoiced or shown as uninvoiced.
+function priorOf(p){const l=(p&&p.prior)||[];return{lab:+l.reduce((s,e)=>s+(+e.lab||0),0).toFixed(2),mat:+l.reduce((s,e)=>s+(+e.mat||0),0).toFixed(2),h:+l.reduce((s,e)=>s+(+e.h||0),0).toFixed(2),n:l.length};}
+function addPrior(x){const r={lab:+(x.lab+(x.prior?x.prior.lab:0)).toFixed(2),mat:+(x.mat+(x.prior?x.prior.mat:0)).toFixed(2),h:+(x.h+(x.prior?x.prior.h:0)).toFixed(2)};return{...x,...r};}
+function savePrior(){
+  const g=id=>document.getElementById(id);
+  const lab=+(parseFloat(g('pr-lab').value)||0).toFixed(2),mat=+(parseFloat(g('pr-mat').value)||0).toFixed(2),h=+(parseFloat(g('pr-h').value)||0).toFixed(2);
+  const note=g('pr-note').value.trim(),date=g('pr-date').value||tod();
+  if(lab<=0&&mat<=0){toast('Enter labor or materials');return;}
+  projects=projects.map(p=>p.id===nav.proj.id?{...p,prior:[...(p.prior||[]),{id:uid(),date,lab,mat,h,note}]}:p);
+  ss(K.proj,projects);nav.proj=getProj(nav.proj.id);toast('Past spend added');render();
+}
+function delPrior(id){
+  if(!confirm('Delete this past spend entry?'))return;
+  projects=projects.map(p=>p.id===nav.proj.id?{...p,prior:(p.prior||[]).filter(e=>e.id!==id)}:p);
+  ss(K.proj,projects);nav.proj=getProj(nav.proj.id);render();
+}
+function priorHTML(p){
+  const l=(p.prior||[]).slice().sort((a,b)=>(a.date||'').localeCompare(b.date||'')),t=priorOf(p);
+  const lbl='font-size:11px;font-weight:700;color:var(--slate);text-transform:uppercase;letter-spacing:.7px';
+  let h='<div class="card" style="margin-bottom:12px"><div style="padding:12px 16px;display:flex;align-items:center;gap:10px;cursor:pointer" onclick="nav.priorOpen=!nav.priorOpen;render()">'
+    +'<div style="flex:1;'+lbl+'">Past spend'+(t.n?' &middot; <span style="color:var(--ink)">'+f$(t.lab+t.mat)+'</span>':'')+'</div>'
+    +'<span style="font-size:13px;color:var(--pine);font-weight:700">'+(nav.priorOpen?'Done':(t.n?'View / add':'+ Add'))+'</span></div>';
+  if(nav.priorOpen){
+    h+='<div style="padding:0 16px 14px;font-size:12px;color:var(--slate);line-height:1.5">For spend from before this job was in the app. Counts toward the job total and estimate; never goes on an invoice.</div>';
+    l.forEach(e=>{h+='<div class="vrow"><div style="flex:1;min-width:0"><div style="font-size:13px;font-weight:700;color:var(--ink)">'
+      +(e.lab?f$(e.lab)+' labor'+(e.h?' ('+e.h+'h)':''):'')+(e.lab&&e.mat?' &middot; ':'')+(e.mat?f$(e.mat)+' materials':'')+'</div>'
+      +'<div style="font-size:12px;color:var(--slate);margin-top:1px">'+(e.date?fd(e.date):'')+(e.note?' &middot; '+esc(e.note):'')+'</div></div>'
+      +'<button class="bsm" style="background:var(--errlt);color:var(--err);padding:6px 10px" onclick="delPrior(\''+e.id+'\')">&#x1F5D1;</button></div>';});
+    h+='<div class="cbody" style="border-top:1px solid var(--border);display:flex;flex-direction:column;gap:10px">'
+      +'<div style="display:flex;gap:8px"><div style="flex:1"><label class="lbl">Labor ($)</label><input class="inp" id="pr-lab" type="number" inputmode="decimal" placeholder="0.00"></div>'
+      +'<div style="flex:1"><label class="lbl">Materials ($)</label><input class="inp" id="pr-mat" type="number" inputmode="decimal" placeholder="0.00"></div></div>'
+      +'<div style="display:flex;gap:8px"><div style="width:96px"><label class="lbl">Hours <span style="font-weight:400;color:var(--slate)">opt.</span></label><input class="inp" id="pr-h" type="number" inputmode="decimal" placeholder="0"></div>'
+      +'<div style="flex:1"><label class="lbl">As of</label><input class="inp" id="pr-date" type="date" value="'+tod()+'"></div></div>'
+      +'<div><label class="lbl">Note <span style="font-weight:400;color:var(--slate)">opt.</span></label><input class="inp" id="pr-note" type="text" placeholder="e.g. Framing through Nov 30"></div>'
+      +'<button class="btnp" onclick="savePrior()">Add Past Spend</button></div>';
+  }
+  return h+'</div>';
+}
 async function fillJobCard(){
   const p=getProj(nav.proj.id);if(!p.id)return;
-  const mine={who:ME.label,...sumJob(localKeys(),k=>localStorage.getItem(k),UPFX(CURRENT_USER),p.id,p.rate||45)};
+  const mine=addPrior({who:ME.label,...sumJob(localKeys(),k=>localStorage.getItem(k),UPFX(CURRENT_USER),p.id,p.rate||45),prior:priorOf(p)});
   let est=+p.estimate||0;
-  if(!p.sid&&!est)return;
+  if(!p.sid&&!est&&!priorOf(p).n)return;
   const draw=(parts,note)=>{
     const el=document.getElementById('jobtot');if(!el||nav.screen!=='list'||nav.proj.id!==p.id)return;
     el.innerHTML=jobCardHTML(p,parts,est,note);
@@ -655,7 +694,7 @@ async function fillJobCard(){
   const e=(PJ(d[SHARED_KEY])||[]).find(x=>x.sid===p.sid);if(e&&+e.estimate)est=+e.estimate;
   const op=UPFX(other),oproj=(PJ(d[op+'proj'])||[]).find(x=>x.sid===p.sid);
   if(!oproj){draw([mine],oname+' hasn’t joined this job yet');return;}
-  draw([mine,{who:oname,...sumJob(Object.keys(d),k=>d[k],op,oproj.id,oproj.rate||45)}],'');
+  draw([mine,addPrior({who:oname,...sumJob(Object.keys(d),k=>d[k],op,oproj.id,oproj.rate||45),prior:priorOf(oproj)})],'');
 }
 function jobCardHTML(p,parts,est,note){
   const lab=+parts.reduce((s,x)=>s+x.lab,0).toFixed(2),mat=+parts.reduce((s,x)=>s+x.mat,0).toFixed(2);
@@ -684,6 +723,8 @@ function jobCardHTML(p,parts,est,note){
       +'<span style="font-variant-numeric:tabular-nums">'+x.h+'h &middot; '+f$(x.lab)+' labor &middot; '+f$(x.mat)+' materials</span></div>';});
     html+='</div>';
   }
+  const pr=parts.reduce((s,x)=>s+((x.prior&&(x.prior.lab+x.prior.mat))||0),0);
+  if(pr>0)html+='<div style="font-size:12px;color:var(--slate);margin-top:10px">Includes '+f$(pr)+' past spend</div>';
   if(note)html+='<div style="font-size:12px;color:var(--slate);margin-top:10px;font-style:italic">'+esc(note)+'</div>';
   return html+'</div></div>';
 }
@@ -741,7 +782,7 @@ function rList(a){
       +'<div style="background:rgba(0,0,0,.08);border-radius:4px;height:6px;margin-top:8px;overflow:hidden"><div style="background:var(--green);height:6px;border-radius:4px;width:'+pct+'%"></div></div>'
       +'</div>';
   }
-  html+='<div id="jobtot"></div>';
+  html+='<div id="jobtot"></div>'+priorHTML(getProj(nav.proj.id));
   if(wks.length===0)html+='<div class="empty"><div style="font-size:32px;margin-bottom:10px">&#x1F4CB;</div><div>No weeks logged yet</div></div>';
   else wks.forEach(({ws,data})=>{
     let h=0,m=0;
