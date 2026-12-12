@@ -259,6 +259,7 @@ function render(){
     case"uninvoiced":rUninvoiced(a);break;
     case"join-shared":rJoinShared(a);break;
     case"overhead":rOverhead(a);break;
+    case"import-exp":rImportExp(a);break;
   }
 }
 
@@ -1445,12 +1446,50 @@ function rMileageDetail(a){
   a.innerHTML=html;
 }
 
+// ── Import expenses from a code (receipts read in Claude) ───────────────────
+// Code: "TT27EXP:" + base64(UTF-8 JSON [[date,vendor,amount,category,note],...]).
+// Skips anything already present with the same date, store and amount.
+function parseExpCode(txt){
+  const m=(txt||'').replace(/\s+/g,'').match(/TT27EXP:([A-Za-z0-9+/=_-]+)/);if(!m)return null;
+  try{
+    const b=atob(m[1].replace(/-/g,'+').replace(/_/g,'/')),u=new Uint8Array([...b].map(c=>c.charCodeAt(0)));
+    const rows=JSON.parse(new TextDecoder().decode(u));if(!Array.isArray(rows))return null;
+    return rows.map(r=>({date:String(r[0]||tod()).slice(0,10),vendor:String(r[1]||'').trim(),amount:(+r[2]||0).toFixed(2),category:EXP_CATS.includes(r[3])?r[3]:'Other',notes:String(r[4]||'').trim()})).filter(r=>+r.amount>0);
+  }catch(e){return null;}
+}
+const expSig=e=>(e.date||'')+'|'+vNorm(e.vendor).replace(/'/g,'')+'|'+(+e.amount||0).toFixed(2);
+function previewImport(){
+  const rows=parseExpCode(document.getElementById('imp-code').value),el=document.getElementById('imp-prev');
+  window._impRows=rows||[];
+  if(!rows){el.innerHTML='<div style="padding:12px 4px;font-size:13px;color:var(--err)">That doesn\u2019t look like an import code. Copy the whole code, starting with TT27EXP:</div>';return;}
+  const have=new Set((sg(K.exp,[])||[]).map(expSig));
+  const fresh=rows.filter(r=>!have.has(expSig(r))),dup=rows.length-fresh.length;window._impRows=fresh;
+  const tot=fresh.reduce((s,r)=>s+(+r.amount),0);
+  el.innerHTML='<div style="font-size:11px;font-weight:700;color:var(--slate);text-transform:uppercase;letter-spacing:.7px;margin:14px 0 8px">'+fresh.length+' to add &middot; '+f$(tot)+(dup?' &middot; '+dup+' already in the app':'')+'</div>'
+    +(fresh.length?'<div class="card">'+fresh.map(r=>'<div class="vrow"><div style="flex:1;min-width:0"><div style="font-size:14px;font-weight:700;color:var(--ink)">'+esc(r.vendor||'Expense')+'</div>'
+      +'<div style="font-size:12px;color:var(--slate);margin-top:1px">'+fd(r.date)+' &middot; '+esc(r.category)+(r.notes?' &middot; '+esc(r.notes):'')+'</div></div>'
+      +'<div style="font-size:14px;font-weight:800;color:var(--amber);font-variant-numeric:tabular-nums">'+f$(+r.amount)+'</div></div>').join('')+'</div>'
+      +'<button class="btnp" style="margin-top:4px" onclick="doImport()">Add '+fresh.length+' Expense'+(fresh.length!==1?'s':'')+'</button>':'');
+}
+function doImport(){
+  const rows=window._impRows||[];if(!rows.length)return;
+  const exps=sg(K.exp,[])||[];
+  ss(K.exp,[...exps,...rows.map(r=>({id:uid(),date:r.date,vendor:r.vendor,amount:r.amount,category:r.category,imgKey:null,notes:r.notes}))]);
+  toast(rows.length+' expense'+(rows.length!==1?'s':'')+' added');go('expenses');
+}
+function rImportExp(a){
+  a.innerHTML='<div class="topbar"><button class="back" onclick="go(\'expenses\')">&#8249;</button><div style="flex:1;font-size:16px;font-weight:700">Import Expenses</div></div>'
+    +'<div class="bp"><div style="font-size:13px;color:var(--slate);line-height:1.5;margin-bottom:10px">Paste the import code Claude gave you. You\u2019ll see the list before anything is added.</div>'
+    +'<textarea class="notes-area" id="imp-code" placeholder="TT27EXP:..." oninput="previewImport()" style="min-height:90px;font-family:ui-monospace,Menlo,monospace;font-size:12px"></textarea>'
+    +'<div id="imp-prev"></div></div>';
+}
 function rExpenses(a){
   const exps=(sg(K.exp,[])||[]).sort((a,b)=>b.date.localeCompare(a.date));
   const ytdStart=new Date().getFullYear()+'-01-01';
   const ytdTotal=+exps.filter(e=>e.date>=ytdStart).reduce((s,e)=>s+parseFloat(e.amount||0),0).toFixed(2);
   let html='<div class="topbar"><button class="back" onclick="go(\'clients\')">&#8249;</button>'
     +'<div style="flex:1;font-size:16px;font-weight:700">My Business Expenses</div>'
+    +'<button class="bsm" style="background:var(--paper);color:var(--ink);border:1px solid var(--border);margin-right:6px" onclick="go(\'import-exp\')">Import</button>'
     +'<button class="bsm" style="background:var(--amber);color:white" onclick="go(\'add-exp\',{ex:null})">+ Add</button></div>'
     +'<div class="bp">';
   if(ytdTotal>0)html+='<div class="dash-stat" style="margin-bottom:14px"><div style="font-size:11px;font-weight:700;color:var(--slate);text-transform:uppercase;letter-spacing:.7px;margin-bottom:6px">YTD Business Expenses</div><div class="dash-num">'+f$(ytdTotal)+'</div><div class="dash-sub">Schedule C deductions this year</div></div>';
